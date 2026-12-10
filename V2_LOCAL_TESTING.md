@@ -57,7 +57,7 @@ see `DEPLOYMENT.md`.
 ## Auth: legacy vs Clerk
 
 - **Legacy (default):** log in at `/login` with `admin@lakeb2b.internal` /
-  `LakeB2B_admin!` (or `ADMIN_EMAIL`/`ADMIN_PASSWORD`). Nothing else needed.
+  the `ADMIN_PASSWORD` you set (there is no built-in default; `scripts/local_reset.sh` generates one and prints it).
 - **Clerk:** in `docker-compose.local.yml`, set `AUTH_PROVIDER: "clerk"` and fill
   `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `CLERK_JWKS_URL`, `CLERK_ISSUER`,
   `CLERK_DOMAIN` from your Clerk **dev** instance. In the Clerk dashboard create

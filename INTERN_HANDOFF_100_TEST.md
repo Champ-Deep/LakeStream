@@ -105,7 +105,7 @@ re-up):
 ```
 
 Get an API key (used as `X-API-Key`): log into http://localhost:7100
-(`admin@lakeb2b.internal` / `LakeB2B_admin!`), **Settings → API keys**, create
+(`admin@lakeb2b.internal` / the `ADMIN_PASSWORD` you set), **Settings → API keys**, create
 one. It looks like `ls_...`. Verify:
 
 ```bash

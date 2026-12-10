@@ -18,6 +18,12 @@ cd "$(dirname "$0")/.."
 
 COMPOSE_FILE="docker-compose.local.yml"
 API_URL="http://localhost:7100"
+# The seeded admin has no built-in password. Use ADMIN_PASSWORD from the shell,
+# or generate one for this local stack and pass it to compose.
+if [ -z "${ADMIN_PASSWORD:-}" ]; then
+  ADMIN_PASSWORD="$(openssl rand -base64 18)"
+fi
+export ADMIN_PASSWORD
 PRUNE="none"
 DOWN_ONLY=0
 
@@ -140,14 +146,14 @@ echo
 
 printf '  admin login: '
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$API_URL/login" \
-  -d 'email=admin@lakeb2b.internal' --data-urlencode 'password=LakeB2B_admin!')
+  -d 'email=admin@lakeb2b.internal' --data-urlencode "password=$ADMIN_PASSWORD")
 [ "$code" = "302" ] && echo "OK (302 redirect)" || echo "unexpected HTTP $code"
 
 cat <<EOF
 
 == Ready ==
   URL       $API_URL
-  login     admin@lakeb2b.internal  /  LakeB2B_admin!
+  login     admin@lakeb2b.internal  /  $ADMIN_PASSWORD
   logs      ${DC[*]} -f $COMPOSE_FILE logs -f api worker
   stop      ${DC[*]} -f $COMPOSE_FILE down
   reset     ./scripts/local_reset.sh

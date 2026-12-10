@@ -50,6 +50,9 @@ services:
       # Auth: default "legacy" (password login). Flip to "clerk" and fill the
       # CLERK_* vars below (from your Clerk dev instance) to test Clerk.
       AUTH_PROVIDER: "legacy"
+      # Admin login for the seeded account. There is no built-in default:
+      # scripts/local_reset.sh generates one when ADMIN_PASSWORD is unset.
+      ADMIN_PASSWORD: "${ADMIN_PASSWORD:-}"
       # CLERK_PUBLISHABLE_KEY: "pk_test_..."
       # CLERK_SECRET_KEY: "sk_test_..."
       # CLERK_JWKS_URL: "https://<subdomain>.clerk.accounts.dev/.well-known/jwks.json"

@@ -218,7 +218,7 @@ against current working-tree code:
 docker compose up -d --build api worker
 ```
 Running at `http://localhost:3001` (postgres `:5435`, redis `:6382`). Logged
-in as `admin@lakeb2b.internal` / `LakeB2B_admin!` (legacy auth defaults).
+in as `admin@lakeb2b.internal` / the `ADMIN_PASSWORD` you set (legacy auth).
 
 **Stateful change made to the local dev DB (not code)**: the default org's
 Settings page now has an OpenRouter API key set (the same key already in

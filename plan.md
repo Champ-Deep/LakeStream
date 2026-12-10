@@ -74,7 +74,7 @@ RLS was disabled (`017_disable_rls.sql`) in favor of app-layer filtering. Most q
 Proxy-priority chain test is truncated mid-function. Either finish or delete.
 
 ### HIGH-6 — Hardcoded admin password in `.env.example`
-`.env.example:19` has `ADMIN_PASSWORD=LakeB2B_admin!`, and `migrate.py:59` uses that as the default if `ADMIN_PASSWORD` isn't set. On any deploy where the operator forgets to set it, the system boots with a known admin password that anyone reading the GitHub repo can use. Should require `ADMIN_PASSWORD` at boot (no default), or randomize it once on first boot and print it.
+`.env.example:19` had a hardcoded `ADMIN_PASSWORD` value (removed here; it is retired), and `migrate.py:59` uses that as the default if `ADMIN_PASSWORD` isn't set. On any deploy where the operator forgets to set it, the system boots with a known admin password that anyone reading the GitHub repo can use. Should require `ADMIN_PASSWORD` at boot (no default), or randomize it once on first boot and print it.
 
 ---
 
@@ -111,7 +111,7 @@ Three sprints. Each item is sized so it can be done in one commit.
 - [x] **S1.1 — Fix CRIT-1.** Added `require_org()` and `authorize_resource()` helpers in `src/api/middleware/auth.py`. Locked down `/api/scrape/*`, `/api/export/*`, and `DELETE /api/tracked/{domain}` to require org auth and 404 on cross-tenant access. 21 regression tests in `tests/unit/api/test_auth_enforcement.py`.
 - [x] **S1.2 — Fix CRIT-3.** Implemented `POST /api/webhook/callback/{job_id}`: persists payloads as `scraped_data` rows with `data_type='webhook_callback'`, scoped to the job's org, with a 256 KiB payload cap. Added `WEBHOOK_CALLBACK` to the `DataType` enum. 7 regression tests in `tests/unit/api/test_webhook_callback.py`.
 - [x] **S1.3 — Fix HIGH-2.** Implemented as part of S1.1 — `require_org()` lives in `src/api/middleware/auth.py` and is called from every implicit-auth route under `scrape.py`, `tracked.py`, and (via `_authorized_job_row`) `exports.py` + `webhook.py`.
-- [ ] ~~**S1.4 — Fix HIGH-6.**~~ **Won't fix** by user direction (2026-05-05). The default admin password (`LakeB2B_admin!`) stays. Operators must rely on the standard rotation guidance in DEPLOYMENT.md instead.
+- [ ] ~~**S1.4 — Fix HIGH-6.**~~ **Won't fix** by user direction (2026-05-05). The default admin password stayed at the time. **Superseded 2026-11-26 by PR #22:** there is no built-in default any more; `ADMIN_PASSWORD` must be set in the environment.
 - [x] **S1.5 — Fix CRIT-2.** Done:
     - `016_add_proxy_url_to_organizations.sql` → `024_add_proxy_url_to_organizations.sql`
     - deleted `017_disable_rls.sql` (it was a strict subset of `017_disable_rls_for_workers.sql`)
