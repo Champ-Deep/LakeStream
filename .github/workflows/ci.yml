@@ -47,7 +47,9 @@ jobs:
       - name: Ruff lint (ChampSet adapter, blocking)
         # New code is held to the linter; the rest stays advisory until its
         # backlog is cleaned up.
-        run: ruff check src/adapter src/api/routes/champset.py tests/unit/adapter
+        # N999: the checkout folder is "LakeStream" and the repo root has an
+        # __init__.py, so ruff sees every package under a capitalised parent.
+        run: ruff check --extend-ignore N999 src/adapter src/api/routes/champset.py tests/unit/adapter
 
       - name: Pytest (unit only)
         # Integration tests need a live Postgres/Redis and are skipped in CI.
