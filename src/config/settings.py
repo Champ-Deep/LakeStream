@@ -96,6 +96,11 @@ class Settings(BaseSettings):
     mail_engine_from_address: str = "LakeStream <notifications@lakeb2b.com>"
     mail_engine_enabled: bool = False
 
+    # ChampSet adapter service (src/adapter/app.py, SERVICE_MODE=adapter).
+    # Shared secret callers send as X-API-Key or "Authorization: Bearer".
+    # Empty means the adapter service refuses every request.
+    adapter_api_token: str = ""
+
     # OpenRouter LLM extraction (AI-powered structured extraction)
     openrouter_api_key: str = ""  # Empty = AI extraction disabled
     llm_extraction_model: str = "anthropic/claude-haiku-4.5"

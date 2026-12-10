@@ -21,12 +21,13 @@ import asyncio
 import time
 from collections import Counter
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import structlog
 
 from src.models.scraped_data import ScrapedData
 from src.models.scraping import ScrapingTier
+from src.models.template import TemplateConfig
 from src.services.csv_export import CSV_FIELDNAMES, _row_for_item
 from src.workers.content_worker import ContentWorker
 
@@ -43,9 +44,9 @@ class _CollectingContentWorker(ContentWorker):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
-        self.collected: list[dict] = []
+        self.collected: list[dict[str, Any]] = []
 
-    async def export_results(self, data: list[dict]) -> int:
+    async def export_results(self, data: list[dict[str, Any]]) -> int:
         self.collected.extend(data)
         return len(data)
 
@@ -60,7 +61,9 @@ def _tier(value: str | None) -> ScrapingTier | None:
         raise ValueError(f"Unknown tier '{value}' (valid: {valid})") from e
 
 
-async def fetch_page(url: str, tier: str | None = None, max_chars: int | None = None) -> dict:
+async def fetch_page(
+    url: str, tier: str | None = None, max_chars: int | None = None,
+) -> dict[str, Any]:
     """One URL in, readable text out (ChampSet fetch provider contract)."""
     from src.scraping.parser.markdown import content_hash
     from src.services.scraper import ScraperService
@@ -88,7 +91,7 @@ async def fetch_page(url: str, tier: str | None = None, max_chars: int | None = 
     }
 
 
-def _template_for(template_id: str | None):
+def _template_for(template_id: str | None) -> TemplateConfig | None:
     from src.templates.registry import get_template
 
     if not template_id or template_id == "auto":
@@ -108,7 +111,7 @@ async def ingest_domain(
     tier: str | None = None,
     include_content: bool = False,
     timeout_seconds: int = DEFAULT_TIMEOUT_SECONDS,
-) -> dict:
+) -> dict[str, Any]:
     """A domain and a template in, flat rows out. No database or queue."""
     from src.workers.domain_mapper import DomainMapperWorker
 
@@ -128,7 +131,7 @@ async def ingest_domain(
     started = time.monotonic()
     cost = 0.0
 
-    async def _run() -> tuple[list[dict], int]:
+    async def _run() -> tuple[list[dict[str, Any]], int]:
         nonlocal cost
         mapper = DomainMapperWorker(domain=domain, job_id=job_id, pool=None)
         classified = await mapper.execute(max_pages=max_pages)
@@ -172,13 +175,15 @@ async def ingest_domain(
     }
 
 
-def _flatten(rec: dict, job_id: str, domain: str, include_content: bool) -> dict:
+def _flatten(
+    rec: dict[str, Any], job_id: str, domain: str, include_content: bool,
+) -> dict[str, Any]:
     """One record -> one flat row with LakeStream's CSV export columns."""
     from datetime import UTC, datetime
 
     item = ScrapedData(
         id=uuid4(),
-        job_id=job_id,
+        job_id=UUID(job_id),
         domain=rec.get("domain") or domain,
         data_type=rec["data_type"],
         url=rec.get("url"),

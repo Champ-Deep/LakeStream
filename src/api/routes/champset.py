@@ -4,6 +4,8 @@ Both need a LakeStream login or an X-API-Key header, because they fetch any
 site they are given. See src/adapter/champset.py for the contract.
 """
 
+from typing import Any
+
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
@@ -31,7 +33,7 @@ class RowsInput(BaseModel):
 
 
 @router.post("/fetch")
-async def fetch(body: FetchInput, request: Request) -> dict:
+async def fetch(body: FetchInput, request: Request) -> dict[str, Any]:
     """One URL in, {title, text, markdown, tier_used, ...} out."""
     require_org(request)
     try:
@@ -41,7 +43,7 @@ async def fetch(body: FetchInput, request: Request) -> dict:
 
 
 @router.post("/rows")
-async def rows(body: RowsInput, request: Request) -> dict:
+async def rows(body: RowsInput, request: Request) -> dict[str, Any]:
     """A domain and a template in, flat rows out (same columns as the CSV export)."""
     require_org(request)
     try:

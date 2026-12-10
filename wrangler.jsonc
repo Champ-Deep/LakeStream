@@ -1,0 +1,34 @@
+// Cloudflare deploy for the LakeStream ChampSet adapter.
+// A Worker (cloudflare/src/index.ts) checks the API key and forwards each
+// request to a Cloudflare Container running Dockerfile.adapter.
+// Deploy steps: docs/CLOUDFLARE.md. Nothing here deploys by itself.
+{
+	"name": "lakestream-adapter",
+	"main": "cloudflare/src/index.ts",
+	"compatibility_date": "2026-12-01",
+	"observability": { "enabled": true },
+	"containers": [
+		{
+			"class_name": "Adapter",
+			"scheduling_policy": "durable_object",
+			"images": {
+				"base": { "dockerfile": "./Dockerfile.adapter" }
+			}
+		}
+	],
+	"durable_objects": {
+		"bindings": [{ "name": "ADAPTER", "class_name": "Adapter" }]
+	},
+	"exports": {
+		"Adapter": { "type": "durable-object", "storage": "sqlite" }
+	},
+	"vars": {
+		// How many container instances to spread requests across.
+		"INSTANCE_COUNT": "2",
+		// standard-1 = 1/2 vCPU, 4 GiB: enough for one headless Chromium.
+		"INSTANCE_TYPE": "standard-1"
+	}
+	// Secrets (set with `wrangler secret put`, never in this file):
+	//   ADAPTER_API_TOKEN   shared key ChampSet sends as X-API-Key
+	//   BRIGHTDATA_PROXY_URL (optional) residential proxy for the proxy tier
+}
