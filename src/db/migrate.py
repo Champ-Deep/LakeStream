@@ -15,6 +15,7 @@ _PLACEHOLDER_PASSWORD_HASH = "REPLACE_WITH_BCRYPT_HASH"
 
 def get_db_url() -> str:
     """Get database URL with postgres:// to postgresql:// conversion."""
+    load_dotenv()  # `make migrate` must see DATABASE_URL from .env, like the app does
     database_url = os.environ.get(
         "DATABASE_URL",
         "postgresql://scraper:scraper_dev@localhost:5433/lakeb2b_scraper",

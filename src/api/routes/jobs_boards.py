@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Request
 
+from src.api.middleware.auth import require_org
 from src.services.job_boards import (
     ATS_PROVIDERS,
     fetch_board,
@@ -60,6 +61,7 @@ async def get_board(request: Request):
     Body: {domain: str} to auto-discover the board, or
           {provider: "greenhouse"|"lever"|"ashby", token: str} to skip discovery.
     """
+    require_org(request)
     body = await request.json()
     provider = (body.get("provider") or "").strip().lower()
     token = (body.get("token") or "").strip()
@@ -110,6 +112,7 @@ async def get_boards_batch(request: Request):
     Body: {domains: [str], concurrency?: int}
     Returns per-domain results; a failure on one domain never fails the batch.
     """
+    require_org(request)
     body = await request.json()
     domains = body.get("domains") or []
     if not isinstance(domains, list) or not domains:

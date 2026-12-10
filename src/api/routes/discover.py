@@ -26,6 +26,14 @@ async def discover_search(
     user: dict = Depends(get_current_user),
 ) -> DiscoverSearchResponse:
     """Submit a search-driven discovery + scrape job."""
+    from src.config.settings import get_settings
+
+    if not get_settings().lakecurrent_enabled:
+        # Discovery needs the separate LakeCurrent search service.
+        raise HTTPException(
+            status_code=503,
+            detail="Discovery is off: set LAKECURRENT_ENABLED=true and LAKECURRENT_BASE_URL.",
+        )
     pool = await get_pool()
     org_id = user["org_id"]
 

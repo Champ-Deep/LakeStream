@@ -594,6 +594,8 @@ async def scrape_url_sync(request: Request):
     enrichment pipeline: same tier escalation, same markdown conversion.
     Use /scrape/execute for multi-page crawls; this is one page, right now.
     """
+    # Fetches any URL it is given, so it must not be open to the internet.
+    require_org(request)
     body = await request.json()
     url = (body.get("url") or "").strip()
     if not url:
