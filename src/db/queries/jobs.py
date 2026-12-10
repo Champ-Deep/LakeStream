@@ -73,6 +73,7 @@ async def update_job_status(
     duration_ms: int | None = None,
     pages_scraped: int | None = None,
     completed_at: datetime | None = None,
+    cost_usd: float | None = None,
 ) -> None:
     sets = ["status = $2"]
     vals: list[object] = [job_id, status]
@@ -84,6 +85,7 @@ async def update_job_status(
         ("duration_ms", duration_ms),
         ("pages_scraped", pages_scraped),
         ("completed_at", completed_at),
+        ("cost_usd", cost_usd),
     ]:
         if value is not None:
             sets.append(f"{field} = ${idx}")

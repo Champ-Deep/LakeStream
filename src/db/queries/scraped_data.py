@@ -7,13 +7,15 @@ from src.models.scraped_data import ScrapedData
 
 _UPSERT_SQL = """
     INSERT INTO scraped_data
-        (id, job_id, domain, data_type, url, title, metadata, org_id, user_id)
-    VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)
-    ON CONFLICT (domain, url, data_type) WHERE url IS NOT NULL
+        (id, job_id, domain, data_type, url, title, metadata, org_id, user_id,
+         published_date, record_key)
+    VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11)
+    ON CONFLICT (domain, url, data_type, record_key) WHERE url IS NOT NULL
     DO UPDATE SET
         job_id = EXCLUDED.job_id,
         title = EXCLUDED.title,
         metadata = EXCLUDED.metadata,
+        published_date = EXCLUDED.published_date,
         org_id = EXCLUDED.org_id,
         user_id = EXCLUDED.user_id,
         scraped_at = NOW()
@@ -43,8 +45,30 @@ async def insert_scraped_data(
         json.dumps(metadata or {}),
         org_id,
         None,  # user_id
+        None,  # published_date
+        "",  # record_key
     )
     return record_id
+
+
+# Types where one page holds several records; each needs its own key.
+_MULTI_RECORD_TYPES = {"contact", "pricing", "resource"}
+
+
+def record_key(rec: dict) -> str:
+    """Key that separates several records of one type on the same page.
+
+    Empty for one-per-page types, so they keep deduping on (domain, url, type).
+    """
+    if rec.get("record_key") is not None:
+        return str(rec["record_key"])
+    if rec.get("data_type") not in _MULTI_RECORD_TYPES:
+        return ""
+    meta = rec.get("metadata") or {}
+    for field in ("email", "linkedin_url", "plan_name", "download_url"):
+        if meta.get(field):
+            return str(meta[field]).strip().lower()
+    return (rec.get("title") or "").strip().lower()
 
 
 async def batch_insert_scraped_data(
@@ -72,6 +96,8 @@ async def batch_insert_scraped_data(
                 json.dumps(rec.get("metadata", {}), default=str),
                 rec.get("org_id"),
                 rec.get("user_id"),
+                rec.get("published_date"),
+                record_key(rec),
             )
         )
 

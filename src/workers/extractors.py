@@ -11,6 +11,8 @@ methods; only the code's location and dependencies (passed-in ``job_id``/
 ``domain``/``logger`` instead of ``self``) changed.
 """
 
+import re
+from datetime import date
 from typing import Any
 from urllib.parse import urlparse
 from uuid import UUID
@@ -30,8 +32,8 @@ from src.scraping.parser.contact_parser import ContactParser
 from src.scraping.parser.html_parser import HtmlParser
 from src.scraping.parser.pricing_parser import PricingParser
 from src.scraping.parser.resource_parser import ResourceParser
+from src.scraping.parser.tech_engine import detect as detect_tech
 from src.scraping.parser.tech_engine import (
-    detect as detect_tech,
     detections_to_metadata,
     extract_page_signals,
 )
@@ -102,6 +104,7 @@ def extract_article_record(
 
     title = parser.extract_title()
     author = parser.extract_meta("author")
+    date_raw = _page_date(html)
 
     if template is not None:
         try:
@@ -116,6 +119,7 @@ def extract_article_record(
             template_result = {}
         title = template_result.get("title") or title
         author = template_result.get("author") or author
+        date_raw = template_result.get("date") or date_raw
 
     metadata = ArticleMetadata(
         author=author,
@@ -130,8 +134,41 @@ def extract_article_record(
         "data_type": DataType.ARTICLE,
         "url": url,
         "title": title,
+        "published_date": parse_published_date(date_raw),
         "metadata": {**rich_meta, **metadata.model_dump()},
     }
+
+
+_DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
+_DATE_META = re.compile(
+    r'<meta[^>]+(?:property|name|itemprop)=["\'](?:article:published_time|'
+    r'datePublished|pubdate|publish[-_]date|date)["\'][^>]*content=["\']([^"\']+)',
+    re.I,
+)
+_DATE_JSONLD = re.compile(r'"datePublished"\s*:\s*"([^"]+)"')
+_DATE_TIME_TAG = re.compile(r'<time[^>]+datetime=["\']([^"\']+)', re.I)
+
+
+def _page_date(html: str) -> str | None:
+    """Publish date from meta tags, JSON-LD, then the first <time datetime>."""
+    for pat in (_DATE_META, _DATE_JSONLD, _DATE_TIME_TAG):
+        m = pat.search(html)
+        if m:
+            return m.group(1)
+    return None
+
+
+def parse_published_date(raw: str | None) -> date | None:
+    """Turn '2026-11-02', '2026-11-02T09:00:00+00:00' and the like into a date."""
+    if not raw:
+        return None
+    m = _DATE_RE.search(raw)
+    if not m:
+        return None
+    try:
+        return date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return None
 
 
 def filter_article_links(links: list[str], source_url: str) -> list[str]:
@@ -219,6 +256,8 @@ def extract_contacts(
     for person in people:
         meta = ContactMetadata(**person)
         name = f"{meta.first_name or ''} {meta.last_name or ''}".strip() or None
+        if not name and person.get("source") == "company_contact":
+            name = "Company contact"
         records.append({
             "job_id": UUID(job_id),
             "domain": domain,

@@ -25,6 +25,7 @@ def build_scraped_data(record: dict, job_id: str, domain: str, url: str) -> Scra
         url=record.get("url", url),
         title=record.get("title"),
         metadata=record.get("metadata", {}),
+        published_date=record.get("published_date"),
         scraped_at=datetime.now(UTC),
     )
 

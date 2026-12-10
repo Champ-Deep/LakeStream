@@ -84,7 +84,7 @@ async def process_scrape_job(
                 await asyncio.wait_for(
                     asyncio.shield(heartbeat_stop.wait()), timeout=_HEARTBEAT_INTERVAL_S
                 )
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass  # Normal — keep looping
 
     heartbeat_task = asyncio.create_task(_heartbeat_loop())
@@ -132,6 +132,7 @@ async def process_scrape_job(
                 return {"job_id": job_id, "domain": domain, "data_extracted": 0, "cancelled": True}
 
             total_data = 0
+            job_cost = 0.0
             errors: list[str] = []
 
             # 3. Unified ContentWorker: fetch each URL once, extract all data types
@@ -163,6 +164,7 @@ async def process_scrape_job(
                 )
                 results = await content_worker.execute(classified_urls, data_types)
                 total_data = len(results)
+                job_cost = round(content_worker.cost_usd, 6)
             except Exception as e:
                 log.error("content_worker_error", error=str(e))
                 errors.append(f"content_worker: {str(e)}")
@@ -227,6 +229,7 @@ async def process_scrape_job(
                     duration_ms=duration_ms,
                     pages_scraped=total_data,
                     completed_at=datetime.now(),
+                    cost_usd=job_cost,
                 )
 
                 # 5. Check if domain is tracked and has webhook configured

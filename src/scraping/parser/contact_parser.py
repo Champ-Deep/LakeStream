@@ -73,7 +73,28 @@ class ContactParser:
         if not people:
             people.extend(self._from_email_patterns())
 
+        # Strategy 4: no person found, but the page lists the company's own
+        # inbox or phone (a contact page). Keep it as one company record.
+        if not people:
+            people.extend(self._company_contact())
+
         return self._deduplicate(people)
+
+    def _company_contact(self) -> list[dict]:
+        """One record with the company's general email and phone, if shown."""
+        generic = [
+            e for e in self.EMAIL_PATTERN.findall(self.text)
+            if any(e.lower().startswith(p) for p in self.GENERIC_EMAILS)
+            and not e.lower().startswith(("noreply@", "no-reply@"))
+        ]
+        phones = self.PHONE_PATTERN.findall(self.text)
+        if not generic and not phones:
+            return []
+        return [{
+            "email": generic[0] if generic else None,
+            "phone": phones[0].strip() if phones else None,
+            "source": "company_contact",
+        }]
 
     def _from_json_ld(self) -> list[dict]:
         """Extract people from JSON-LD structured data."""

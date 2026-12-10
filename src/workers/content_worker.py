@@ -34,6 +34,7 @@ from src.models.scraped_data import (
 from src.scraping.parser.html_parser import HtmlParser, extract_rich_metadata
 from src.templates.base import BaseTemplate
 from src.templates.registry import detect_template, get_template_instance
+from src.utils.url import normalize_url
 from src.workers import extractors
 from src.workers.base import BaseWorker
 from src.workers.dto import build_scraped_data_list
@@ -151,9 +152,10 @@ class ContentWorker(BaseWorker):
             url = entry["url"]
             data_type = entry.get("data_type", DataType.PAGE)
 
-            if url in fetched_urls:
+            # Compare normalized forms: /blog/post and /blog/post/ are one page.
+            if normalize_url(url) in fetched_urls:
                 continue
-            fetched_urls.add(url)
+            fetched_urls.add(normalize_url(url))
 
             # Cooperative cancellation check — run on EVERY URL so a user-cancel
             # exits within one URL iteration instead of waiting up to 5.
@@ -184,9 +186,9 @@ class ContentWorker(BaseWorker):
                 count=len(article_urls_from_blogs),
             )
             for url in article_urls_from_blogs:
-                if url in fetched_urls:
+                if normalize_url(url) in fetched_urls:
                     continue
-                fetched_urls.add(url)
+                fetched_urls.add(normalize_url(url))
 
                 # Cooperative cancellation check — Phase 2 must honor cancels too.
                 if await lifecycle.is_cancelled(urls_processed=urls_processed, phase="phase2"):

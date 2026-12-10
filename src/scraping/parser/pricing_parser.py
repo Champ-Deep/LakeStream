@@ -31,6 +31,10 @@ class PricingParser:
             ".price-box",
             ".pricing-table > div",
             ".pricing-column",
+            ".pricing-tier",
+            ".pricing-plan",
+            ".plan-card",
+            ".price-card",
         ]:
             items = self.tree.css(selector)
             if items and len(items) >= 2:  # At least 2 plans
