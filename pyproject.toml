@@ -58,7 +58,7 @@ dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
     "pytest-cov>=6.0.0",
-    "ruff>=0.8.0",
+    "ruff>=0.8.0,<0.17",  # 0.17 adds rules (N999 on the LakeStream checkout name and more) that fail the whole tree
     "mypy>=1.13.0",
     "httpx>=0.28.0",
 ]
