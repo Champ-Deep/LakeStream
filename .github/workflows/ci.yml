@@ -3,7 +3,7 @@ name: ci
 on:
   pull_request:
   push:
-    branches: [main, v2-consolidation]
+    branches: ["**"]  # every branch push, so feature branches get CI without a PR
 
 concurrency:
   group: ci-${{ github.ref }}
