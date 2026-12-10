@@ -3,6 +3,7 @@ from fastapi import APIRouter
 from src.api.routes import (
     api_keys,
     auth,
+    champset,
     clerk_webhooks,
     discover,
     domains,
@@ -53,3 +54,4 @@ api_router.include_router(tracked.router)
 api_router.include_router(settings.router)
 api_router.include_router(signals.router)
 api_router.include_router(clerk_webhooks.router)
+api_router.include_router(champset.router)
