@@ -17,6 +17,7 @@ NOTE: These tests make real scrape requests, so they:
 - Should use safe test domains
 """
 
+import os
 import asyncio
 from uuid import UUID
 
@@ -38,12 +39,24 @@ class TestScrapeExecuteEndpoint:
     @pytest.fixture
     def base_url(self) -> str:
         """API base URL for testing."""
-        return "http://localhost:3000"
+        # `make dev` serves on 8000; override with LAKESTREAM_TEST_API_URL.
+        return os.environ.get("LAKESTREAM_TEST_API_URL", "http://localhost:8000")
 
     @pytest.fixture
     async def http_client(self) -> httpx.AsyncClient:
-        """HTTP client for API requests."""
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        """HTTP client for API requests, logged in.
+
+        The scrape endpoints need auth. Set LAKESTREAM_TEST_API_KEY (an API key
+        from Settings) or LAKESTREAM_TEST_TOKEN (a login JWT) to run these.
+        """
+        headers = {}
+        if os.environ.get("LAKESTREAM_TEST_API_KEY"):
+            headers["X-API-Key"] = os.environ["LAKESTREAM_TEST_API_KEY"]
+        elif os.environ.get("LAKESTREAM_TEST_TOKEN"):
+            headers["Authorization"] = f"Bearer {os.environ['LAKESTREAM_TEST_TOKEN']}"
+        else:
+            pytest.skip("set LAKESTREAM_TEST_API_KEY or LAKESTREAM_TEST_TOKEN")
+        async with httpx.AsyncClient(timeout=30.0, headers=headers) as client:
             yield client
 
     async def test_execute_scrape_playwright_tier(
@@ -73,7 +86,7 @@ class TestScrapeExecuteEndpoint:
         assert response.status_code == 202, f"Expected 202, got {response.status_code}"
         data = response.json()
         assert "job_id" in data
-        assert data["status"] == "queued"
+        assert data["status"] == "pending"  # JobStatus.PENDING; "queued" was never a status
 
         job_id = UUID(data["job_id"])
 
@@ -230,7 +243,8 @@ class TestScrapeStatusEndpoint:
 
     @pytest.fixture
     def base_url(self) -> str:
-        return "http://localhost:3000"
+        # `make dev` serves on 8000; override with LAKESTREAM_TEST_API_URL.
+        return os.environ.get("LAKESTREAM_TEST_API_URL", "http://localhost:8000")
 
     @pytest.fixture
     async def http_client(self) -> httpx.AsyncClient:
