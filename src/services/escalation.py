@@ -34,7 +34,9 @@ def _build_tier_order(proxy_available: bool = True) -> list[ScrapingTier]:
     Tier order (cheapest/fastest first):
     1. GO_HTTP — fast, raw HTML (best for tech detection + most pages)
     2. GO_BROWSER — headless Chrome via Go sidecar (JS rendering)
-    3. LIGHTPANDA — if configured
+    3. LIGHTPANDA: a real LightPanda browser when LIGHTPANDA_WS_URL is set,
+       otherwise a plain HTTP fetch. Always in the chain, so the cheapest
+       fetch is tried first even with no sidecars configured.
     4. PLAYWRIGHT — full browser (JS rendering, slowest)
     5. PLAYWRIGHT_PROXY — proxy + browser (for blocked sites)
     """
@@ -44,12 +46,52 @@ def _build_tier_order(proxy_available: bool = True) -> list[ScrapingTier]:
         order.append(ScrapingTier.GO_HTTP)
     if settings.enable_go_fetchers and settings.go_browser_fetcher_url:
         order.append(ScrapingTier.GO_BROWSER)
-    if settings.lightpanda_ws_url:
-        order.append(ScrapingTier.LIGHTPANDA)
+    order.append(ScrapingTier.LIGHTPANDA)
     order.append(ScrapingTier.PLAYWRIGHT)
     if proxy_available:
         order.append(ScrapingTier.PLAYWRIGHT_PROXY)
     return order
+
+
+def proxy_configured() -> bool:
+    """True when any global residential/ISP/custom proxy is configured."""
+    s = get_settings()
+    return bool(
+        s.brightdata_proxy_url or s.smartproxy_url or s.custom_proxy_url
+        or s.proxy_pool_urls or s.proxy_pool_config
+    )
+
+
+async def fetch_through_tier_chain(
+    url: str,
+    options: FetchOptions | None = None,
+    proxy_available: bool | None = None,
+) -> FetchResult:
+    """Fetch cheapest-tier-first without a database.
+
+    The same tier order as ``EscalationService`` (``_build_tier_order``), but no
+    domain history is read or written, so it works in stateless callers: the
+    single-URL API, the ChampSet adapter, and workers run without a DB pool.
+    Returns the first result that is not blocked, or the last attempt.
+    """
+    options = options or FetchOptions()
+    if proxy_available is None:
+        proxy_available = bool(options.proxy_url) or proxy_configured()
+    result: FetchResult | None = None
+    for tier in _build_tier_order(proxy_available):
+        try:
+            result = await create_fetcher(tier).fetch(url, options)
+        except Exception as e:  # a tier that cannot start (no browser) must not end the chain
+            log.warning("tier_chain_fetch_error", url=url, tier=tier.value, error=str(e))
+            continue
+        if not (result.blocked or result.captcha_detected):
+            return result
+        log.info("tier_chain_escalating", url=url, from_tier=tier.value,
+                 status=result.status_code, html_size=len(result.html or ""))
+    if result is None:
+        return FetchResult(url=url, status_code=0, html="", blocked=True,
+                           tier_used=ScrapingTier.LIGHTPANDA, cost_usd=0.0, duration_ms=0)
+    return result
 
 
 class EscalationService:

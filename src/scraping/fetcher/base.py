@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import abc
 import json
+import re
 import time
 from typing import Any
 
@@ -35,6 +36,13 @@ from src.scraping.fetcher.captcha_detector import detect_captcha
 
 log = structlog.get_logger()
 
+
+
+_SCRIPT_STYLE_RE = re.compile(r"<(script|style|noscript|template)\b.*?</\1>", re.S | re.I)
+_TAG_RE = re.compile(r"<[^>]+>")
+_SPA_MOUNT_RE = re.compile(
+    r'<div[^>]+id=["\'](root|app|__next|__nuxt|svelte|main-app)["\'][^>]*>\s*</div>'
+)
 
 class BaseFetcher(abc.ABC):
     """Common interface and shared helpers for all scraping-tier fetchers."""
@@ -70,6 +78,24 @@ class BaseFetcher(abc.ABC):
         captcha = detect_captcha(html) if html else False
         blocked = http_error or tiny_html
         return blocked, captcha
+
+    @staticmethod
+    def looks_like_js_shell(html: str) -> bool:
+        """True when raw HTML is an empty single-page-app shell.
+
+        A plain HTTP fetch of a client-rendered site returns a mount point
+        (``<div id="root"></div>``) and scripts, with almost no visible text.
+        That is not a block, but the page still needs a browser, so HTTP tiers
+        report it as blocked to make escalation move on.
+        """
+        if not html:
+            return False
+        lowered = html.lower()
+        has_mount = bool(_SPA_MOUNT_RE.search(lowered)) or "enable javascript" in lowered
+        if not has_mount:
+            return False
+        text = _TAG_RE.sub(" ", _SCRIPT_STYLE_RE.sub(" ", html))
+        return len(" ".join(text.split())) < 200
 
     # -- Redis-backed session persistence --------------------------------
     #

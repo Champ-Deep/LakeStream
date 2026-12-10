@@ -6,7 +6,6 @@ from uuid import UUID
 import httpx
 import structlog
 
-from src.config.settings import get_settings
 from src.models.scraped_data import ScrapedData
 from src.models.scraping import FetchOptions, FetchResult, ScrapingTier
 from src.models.template import TemplateConfig
@@ -63,6 +62,7 @@ class BaseWorker(ABC):
             worker=self.__class__.__name__, domain=domain, job_id=job_id
         )
         self._rate_limiter = RateLimiter()
+        self.cost_usd = 0.0  # sum of every fetch's tier cost, for the job row
         self._lifecycle = JobLifecycle(pool, job_id, logger=self.log)
 
         if pool is not None:
@@ -124,26 +124,19 @@ class BaseWorker(ABC):
                 tier=self._tier_override.value,
                 status=result.status_code,
             )
+            self.cost_usd += result.cost_usd or 0.0
             return result
 
         if self._escalation is None:
+            # No DB pool (stateless run): same cheapest-first chain, no history.
+            from src.services.escalation import fetch_through_tier_chain
+
             await self._rate_limiter.wait(domain)
-            settings = get_settings()
-            fallback_tier = (
-                ScrapingTier.GO_HTTP
-                if settings.enable_go_fetchers and settings.go_http_fetcher_url
-                else ScrapingTier.PLAYWRIGHT
-            )
-            fetcher = create_fetcher(fallback_tier)
-            result = await retry_async(
-                fetcher.fetch,
-                url,
-                options,
-                max_retries=2,
-                base_delay=2.0,
-                retry_on=_RETRY_ON,
+            result = await fetch_through_tier_chain(
+                url, options, proxy_available=bool(self.proxy_url) or None,
             )
             self._rate_limiter.report_result(domain, result.status_code)
+            self.cost_usd += result.cost_usd or 0.0
             return result
 
         proxy_available = bool(self.proxy_url)
@@ -152,6 +145,7 @@ class BaseWorker(ABC):
             url, domain, options=options, proxy_available=proxy_available,
         )
         self._rate_limiter.report_result(domain, result.status_code)
+        self.cost_usd += result.cost_usd or 0.0
         return result
 
     async def export_results(self, data: list[dict]) -> int:

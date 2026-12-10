@@ -32,7 +32,8 @@ class TestEscalationService:
         with patch(
             "src.services.escalation.get_domain_metadata", new_callable=AsyncMock, return_value=None
         ):
-            assert await svc.decide_initial_tier("new.com") == ScrapingTier.PLAYWRIGHT
+            # Cheapest tier first: the HTTP-backed LightPanda tier is always in the chain.
+            assert await svc.decide_initial_tier("new.com") == ScrapingTier.LIGHTPANDA
 
     @pytest.mark.asyncio
     async def test_initial_tier_from_history(self, svc):
@@ -171,7 +172,7 @@ class TestEscalationService:
             ):
                 mock_health.return_value = None
                 tier = await svc.decide_initial_tier("linkedin.com")
-                assert tier == ScrapingTier.PLAYWRIGHT
+                assert tier == ScrapingTier.LIGHTPANDA
 
     @pytest.mark.asyncio
     async def test_linkedin_unauthenticated_session_falls_back(self, svc):
@@ -192,7 +193,7 @@ class TestEscalationService:
             ):
                 mock_health.return_value = session_data
                 tier = await svc.decide_initial_tier("linkedin.com")
-                assert tier == ScrapingTier.PLAYWRIGHT
+                assert tier == ScrapingTier.LIGHTPANDA
 
     @pytest.mark.asyncio
     async def test_linkedin_subdomain_session_health(self, svc):
@@ -229,4 +230,4 @@ class TestEscalationService:
             ):
                 tier = await svc.decide_initial_tier("example.com")
                 mock_health.assert_not_called()
-                assert tier == ScrapingTier.PLAYWRIGHT
+                assert tier == ScrapingTier.LIGHTPANDA

@@ -7,7 +7,7 @@ from selectolax.parser import HTMLParser
 from src.models.scraping import FetchOptions, ScrapingTier
 from src.scraping.fetcher.factory import create_fetcher
 from src.scraping.parser.markdown import html_to_markdown
-from src.services.escalation import EscalationService
+from src.services.escalation import EscalationService, fetch_through_tier_chain
 
 log = structlog.get_logger()
 
@@ -31,10 +31,12 @@ class ScraperService:
         if self.escalation:
             # Use the single authoritative escalation loop
             result = await self.escalation.fetch_with_escalation(url, domain)
+        elif tier:
+            # Explicit tier: fetch at exactly that tier.
+            result = await create_fetcher(tier).fetch(url, FetchOptions())
         else:
-            # No escalation service — fetch directly at the requested or default tier
-            fetcher = create_fetcher(tier or ScrapingTier.PLAYWRIGHT)
-            result = await fetcher.fetch(url, FetchOptions())
+            # No tier and no escalation service: cheapest tier first, then up.
+            result = await fetch_through_tier_chain(url, FetchOptions())
 
         if not result.html:
             out: dict[str, Any] = {

@@ -131,6 +131,10 @@ class LakeLightPandaFetcher(BaseFetcher):
             resp_headers = dict(getattr(response, "headers", None) or {})
 
             blocked, captcha = self.is_blocked(status_code, html)
+            # Plain HTTP cannot render a client-side app: hand it to a browser tier.
+            if not blocked and self.looks_like_js_shell(html):
+                log.info("lightpanda_http_js_shell", url=url)
+                blocked = True
 
         except Exception as exc:
             log.warning(

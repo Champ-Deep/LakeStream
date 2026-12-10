@@ -28,7 +28,7 @@ def _make_result(
 
 class TestBaseWorkerWithoutPool:
     @pytest.mark.asyncio
-    async def test_fetch_defaults_to_playwright(self):
+    async def test_fetch_without_pool_tries_cheapest_tier_first(self):
         from src.workers.base import BaseWorker
 
         class W(BaseWorker):
@@ -39,10 +39,13 @@ class TestBaseWorkerWithoutPool:
         mock_fetcher = MagicMock()
         mock_fetcher.fetch = AsyncMock(return_value=_make_result())
 
-        with patch("src.workers.base.create_fetcher", return_value=mock_fetcher):
+        with patch(
+            "src.services.escalation.create_fetcher", return_value=mock_fetcher,
+        ) as factory:
             result = await worker.fetch_page("https://example.com")
 
         assert result.status_code == 200
+        assert factory.call_args_list[0].args[0] == ScrapingTier.LIGHTPANDA
 
 
 class TestBaseWorkerWithPool:

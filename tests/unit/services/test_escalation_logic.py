@@ -82,11 +82,19 @@ class TestTierOrder:
             order = _build_tier_order(proxy_available=False)
             assert order == [ScrapingTier.LIGHTPANDA, ScrapingTier.PLAYWRIGHT]
 
-    def test_chain_starts_at_playwright_when_no_lightpanda(self):
+    def test_chain_starts_at_cheap_http_tier_when_no_lightpanda_browser(self):
+        """With no LightPanda browser the LIGHTPANDA tier is a plain HTTP fetch.
+
+        It still leads the chain, so the cheapest fetch is tried before a browser.
+        """
         with patch("src.services.escalation.get_settings") as mock_settings:
             _configure(mock_settings)
             order = _build_tier_order(proxy_available=True)
-            assert order == [ScrapingTier.PLAYWRIGHT, ScrapingTier.PLAYWRIGHT_PROXY]
+            assert order == [
+                ScrapingTier.LIGHTPANDA,
+                ScrapingTier.PLAYWRIGHT,
+                ScrapingTier.PLAYWRIGHT_PROXY,
+            ]
 
     def test_go_http_is_the_cheapest_tier_when_enabled(self):
         """The Go sidecar fetches raw HTML fastest, so it leads the chain."""
@@ -116,7 +124,7 @@ class TestTierOrder:
                 go_browser="http://go-browser:8081",
             )
             order = _build_tier_order(proxy_available=False)
-            assert order == [ScrapingTier.PLAYWRIGHT]
+            assert order == [ScrapingTier.LIGHTPANDA, ScrapingTier.PLAYWRIGHT]
 
     def test_go_browser_alone_when_only_it_is_configured(self):
         with patch("src.services.escalation.get_settings") as mock_settings:
@@ -126,7 +134,9 @@ class TestTierOrder:
                 go_browser="http://go-browser:8081",
             )
             order = _build_tier_order(proxy_available=False)
-            assert order == [ScrapingTier.GO_BROWSER, ScrapingTier.PLAYWRIGHT]
+            assert order == [
+                ScrapingTier.GO_BROWSER, ScrapingTier.LIGHTPANDA, ScrapingTier.PLAYWRIGHT,
+            ]
 
 
 # ---------------------------------------------------------------------------
@@ -171,10 +181,10 @@ class TestGetNextTier:
     def test_unknown_tier_returns_none(self, svc):
         # If somehow a tier outside the chain comes in (e.g., escalation
         # called after the chain shrunk), we should not crash — return None.
-        # Using LIGHTPANDA against a chain that no longer contains it.
+        # Using GO_HTTP against a chain that does not contain it.
         with patch("src.services.escalation.get_settings") as s:
-            _configure(s)  # chain has no LIGHTPANDA
-            assert svc.get_next_tier(ScrapingTier.LIGHTPANDA) is None
+            _configure(s)  # Go fetchers off: chain has no GO_HTTP
+            assert svc.get_next_tier(ScrapingTier.GO_HTTP) is None
 
 
 # ---------------------------------------------------------------------------
