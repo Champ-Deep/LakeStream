@@ -11,7 +11,9 @@ from playwright.async_api import async_playwright
 from src.config.constants import TIER_COSTS
 from src.config.settings import get_settings
 from src.models.scraping import FetchOptions, FetchResult, ScrapingTier
+from src.scraping.fetcher import stealth_fallback
 from src.scraping.fetcher.base import BaseFetcher
+from src.scraping.fetcher.resource_blocking import log_block_stats, maybe_install_resource_blocking
 from src.services.proxy_health import (
     ProxyHealthTracker,
     get_region_headers,
@@ -143,6 +145,8 @@ class LakePlaywrightProxyFetcher(BaseFetcher):
                         )
 
                         page = await context.new_page()
+                        # Proxy bandwidth is billed per GB: skip bytes that never reach the DOM.
+                        block_stats = await maybe_install_resource_blocking(page, settings, options)
                         timeout = options.timeout if options.timeout is not None else settings.playwright_timeout_ms
                         response = await page.goto(url, timeout=timeout)
 
@@ -158,6 +162,7 @@ class LakePlaywrightProxyFetcher(BaseFetcher):
                         html = await page.content()
                         status_code = response.status if response else 0
                         resp_headers = await response_headers(response)
+                        log_block_stats(block_stats, url, domain)
 
                         # Save updated session
                         updated_storage_state = await context.storage_state()
@@ -239,6 +244,16 @@ class LakePlaywrightProxyFetcher(BaseFetcher):
                     blocked = True
                     captcha = False
                     resp_headers = {}
+
+        # Refused? Retry with stronger stealth browsers through the same proxy.
+        if stealth_fallback.should_rescue(status_code, html, blocked, captcha):
+            rescued = await stealth_fallback.rescue(url, settings, proxy=proxy_config)
+            if rescued is not None:
+                html, status_code, resp_headers = rescued.html, rescued.status_code, rescued.headers
+                blocked, captcha = False, False
+        elif blocked or captcha:
+            # Error status or a captcha widget, but the body is the real page: keep it.
+            blocked, captcha = False, False
 
         duration_ms = int((time.time() - start) * 1000)
 

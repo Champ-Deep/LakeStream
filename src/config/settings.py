@@ -105,14 +105,27 @@ class Settings(BaseSettings):
     playwright_session_ttl_seconds: int = 3600  # Session expiration (1 hour)
     playwright_headless: bool = True  # False for debugging
     playwright_timeout_ms: int = 30000  # Page load timeout (30 seconds)
+    # Drop images, media, fonts, beacons and ad/analytics/tracker requests in the
+    # Playwright fetchers. Scripts, XHR and stylesheets still load, so the DOM the
+    # parsers read is unchanged. Visuals are kept when a screenshot is requested.
+    playwright_block_resources: bool = True
+    # When a page refuses the normal browser (403/429/503, "Access Denied",
+    # "Just a moment...", captcha), retry it with stronger stealth browsers before
+    # giving up. Engines, in order: invisible_firefox, scrapling. See
+    # src/scraping/fetcher/stealth_fallback.py.
+    playwright_stealth_fallback: bool = True
+    playwright_stealth_engines: str = "invisible_firefox,scrapling"
+    playwright_challenge_wait_s: int = 30  # how long to let a bot-check page clear
     linkedin_session_cookies: str = ""  # Pre-authenticated cookies as JSON
 
     # --- LakeStream v2 feature flags (additive; safe defaults) ---
     lakestream_version: str = "v2"
     # Persist clean markdown + raw HTML + content_hash per page (Phase 1)
     enable_content_persistence: bool = True
-    # Skip re-extraction when a page's content_hash is unchanged (Phase 2)
-    enable_scrape_cache: bool = True
+    # Skip re-extraction when a page's content_hash is unchanged (Phase 2).
+    # Off by default: every fetch re-runs extraction so results always come from
+    # the latest parsers. The hash is still stored and changes still recorded.
+    enable_scrape_cache: bool = False
     # Record content changes and fire change webhooks (Phase 2)
     enable_change_monitoring: bool = True
     # Capture page screenshots when requested (Phase 3; heavier, opt-in)
@@ -153,7 +166,10 @@ class Settings(BaseSettings):
     enable_credit_enforcement: bool = False
     free_monthly_credits: int = 5000
 
-    model_config = {"env_file": ".env", "env_file_encoding": "utf-8"}
+    # extra="ignore": a .env shared across branches may hold keys another branch
+    # declares (e.g. TYPESAFE_API_KEY from the visual-probe branch). Unknown keys are
+    # skipped instead of failing validation and crashing every import of settings.
+    model_config = {"env_file": ".env", "env_file_encoding": "utf-8", "extra": "ignore"}
 
     @model_validator(mode="after")
     def fix_postgres_scheme(self) -> "Settings":
