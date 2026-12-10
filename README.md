@@ -8,15 +8,14 @@
 <p align="center">
   <a href="https://python.org"><img src="https://img.shields.io/badge/Python-3.12+-blue?logo=python" alt="Python"></a>
   <a href="https://github.com/Champ-Deep/LakeStream/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green" alt="License"></a>
-  <a href="https://github.com/Champ-Deep/LakeStream/actions"><img src="https://img.shields.io/badge/Tests-Passing-brightgreen" alt="Tests"></a>
-  <a href="https://discord.gg/lakestream"><img src="https://img.shields.io/badge/Community-Discord-purple" alt="Discord"></a>
+  <a href="https://github.com/Champ-Deep/LakeStream/actions/workflows/ci.yml"><img src="https://github.com/Champ-Deep/LakeStream/actions/workflows/ci.yml/badge.svg?branch=release/v2" alt="CI"></a>
 </p>
 
 ---
 
 ## ✨ What is LakeStream?
 
-LakeStream is a **powerful B2B web scraping platform** that extracts valuable data from any website — blogs, articles, pricing pages, contact info, tech stacks, and more! 
+LakeStream is a **powerful B2B web scraping platform** that extracts valuable data from any website: blogs, articles, pricing pages, contact info, tech stacks, and more! 
 
 Whether you're an **SEO team** monitoring competitors or a **data team** building enrichment pipelines, LakeStream handles the heavy lifting so you can focus on insights. 💡
 
@@ -32,7 +31,7 @@ pip install -r requirements.txt
 make docker-up
 
 # 3️⃣ Run the API & worker
-make dev          # API on http://localhost:3001
+make dev          # API on http://localhost:8000
 make worker       # Background job processor
 ```
 
@@ -70,11 +69,11 @@ make worker       # Background job processor
 
 | Tier | What It Does | Best For |
 |------|--------------|----------|
-| ⚡ **Lightpanda (CDP)** | Lightweight Chromium-DevTools fetcher | Most sites — cheapest first attempt |
+| ⚡ **LightPanda** | Plain HTTP fetch, or a LightPanda browser when `LIGHTPANDA_WS_URL` is set | Most sites: always the first attempt |
 | 🕵️ **Playwright** | Full Chromium with stealth defaults | SPAs, dynamic content, JS-heavy pages |
 | 🛡️ **Playwright + Residential Proxy** | Routes Playwright through a residential IP pool | Cloudflare, DataDome, PerimeterX, geo-walls |
 
-LakeStream **automatically escalates** between tiers when it detects blocks, CAPTCHAs, or empty responses. No manual intervention needed!
+LakeStream **automatically escalates** between tiers when it detects blocks, CAPTCHAs, tiny responses, or an empty single-page-app shell that needs a browser. The proxy tier joins the chain only when a proxy is configured.
 
 ---
 
@@ -117,7 +116,7 @@ from src.models.scraping import ScrapingTier
 scraper = ScraperService()
 result = await scraper.scrape(
     "https://techcompany.com/about",
-    tier=ScrapingTier.HEADLESS_BROWSER
+    tier=ScrapingTier.PLAYWRIGHT
 )
 
 # Extract structured data
@@ -214,6 +213,25 @@ print(f"Found {len(urls)} URLs")
 
 ---
 
+## 🔗 ChampSet adapter
+
+LakeStream is ChampSet's ingestion adapter. Two endpoints, both needing a login or an `X-API-Key`:
+
+| Endpoint | In | Out |
+|----------|----|-----|
+| `POST /api/champset/fetch` | `{"url": "https://site.com/page"}` | `{title, text, markdown, tier_used, status_code}`: the contract ChampSet's `LAKESTREAM_FETCH_URL` provider reads |
+| `POST /api/champset/rows` | `{"domain": "site.com", "template": "wordpress", "max_pages": 25}` | `{rows, counts, columns, cost_usd}`: one flat row per article, contact, pricing plan, tech stack and page, with the CSV export columns |
+
+Both run with no database or queue. On Cloudflare they run as a standalone service (`SERVICE_MODE=adapter`, `Dockerfile.adapter`) behind a Worker: see [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md) and [docs/CHAMPSET_ADAPTER.md](docs/CHAMPSET_ADAPTER.md).
+
+```bash
+curl -s -X POST http://localhost:8000/api/champset/rows \
+  -H "X-API-Key: $LAKESTREAM_API_KEY" -H 'content-type: application/json' \
+  -d '{"domain":"example.com","template":"wordpress","max_pages":10}'
+```
+
+---
+
 ## 🧪 Testing
 
 ```bash
@@ -281,6 +299,8 @@ accuracy rules that keep `cdn` and `hosting` false positives at a measured
 | `/api/scrape/status/{job_id}` | GET | Job status |
 | `/api/discover/search` | POST | Search-driven discovery |
 | `/api/export/csv/{job_id}` | GET | Export as CSV |
+| `/api/champset/fetch` | POST | One URL to readable text (ChampSet adapter) |
+| `/api/champset/rows` | POST | One domain to flat rows (ChampSet adapter) |
 | `/api/health` | GET | Health check |
 
 ---
@@ -298,14 +318,14 @@ accuracy rules that keep `cdn` and `hosting` false positives at a measured
 
 ## 📄 License
 
-**MIT License** — See [LICENSE](LICENSE) for details.
+**MIT License**. See [LICENSE](LICENSE) for details.
 
 ---
 
 ## 🙏 Acknowledgments
 
-- 🐍 Python community — For making this all possible
-- 💜 **You** — For choosing LakeStream!
+- 🐍 Python community, for making this all possible
+- 💜 **You**, for choosing LakeStream!
 
 ---
 
