@@ -24,7 +24,7 @@ cp .env.example .env              # add FIRECRAWL_API_KEY, LAKESTREAM_URL, LAKES
 python -m scrapelab check         # shows which engines are READY
 ```
 
-LakeStream is called through its `POST /api/scrape/page` endpoint with an `X-API-Key` (create one in LakeStream: `POST /api/api-keys`). Point `LAKESTREAM_URL` at the LakeStream server, e.g. `http://localhost:3001`.
+LakeStream is called through its `POST /api/scrape/page` endpoint with an `X-API-Key` (create one in LakeStream: `POST /api/auth/api-keys`). Point `LAKESTREAM_URL` at the LakeStream server, e.g. `http://localhost:3001`.
 
 ## Try it
 
