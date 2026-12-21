@@ -1,0 +1,72 @@
+# Bake-off suite. Each case: url, category, expect (strings that must appear in good output).
+# Add your real targets: the sites LakeStream scrapes every day are the ones that matter.
+# Only scrape pages you're permitted to (public pages, respect ToS and robots.txt).
+cases:
+  # --- static / server-rendered: everyone should pass, this measures speed and cleanliness
+  - id: static-quotes
+    category: static
+    url: https://quotes.toscrape.com/
+    expect: ["Albert Einstein", "The world as we have created it"]
+  - id: static-books
+    category: static
+    url: https://books.toscrape.com/
+    expect: ["A Light in the Attic", "Tipping the Velvet"]
+  - id: static-wikipedia-company
+    category: static
+    url: https://en.wikipedia.org/wiki/HubSpot
+    expect: ["Cambridge, Massachusetts", "Brian Halligan"]
+
+  # --- JS-rendered: content only exists after JavaScript runs
+  - id: js-quotes
+    category: javascript
+    url: https://quotes.toscrape.com/js/
+    expect: ["Albert Einstein"]
+    wait_selector: .quote
+  - id: js-delayed
+    category: javascript
+    url: https://quotes.toscrape.com/js-delayed/
+    expect: ["Albert Einstein"]
+    wait_selector: .quote
+  - id: js-scrapingcourse-ecom
+    category: javascript
+    url: https://www.scrapingcourse.com/javascript-rendering
+    expect: ["Chaz Kangeroo Hoodie"]
+
+  # --- anti-bot test pages built for this purpose
+  - id: antibot-cloudflare
+    category: anti-bot
+    url: https://www.scrapingcourse.com/cloudflare-challenge
+    expect: ["You bypassed the Cloudflare challenge"]
+  - id: antibot-generic
+    category: anti-bot
+    url: https://www.scrapingcourse.com/antibot-challenge
+    expect: ["You bypassed the Antibot challenge"]
+  - id: antibot-nowsecure
+    category: anti-bot
+    url: https://nowsecure.nl/
+    expect: ["passed"]
+
+  # --- B2B pages we actually care about: company, pricing, leadership, careers
+  - id: b2b-pricing
+    category: b2b
+    url: https://www.hubspot.com/pricing/marketing
+    expect: ["Starter", "Professional", "Enterprise"]
+  - id: b2b-about
+    category: b2b
+    url: https://www.salesforce.com/company/about-us/
+    expect: ["Salesforce"]
+  - id: b2b-leadership
+    category: b2b
+    url: https://www.snowflake.com/en/company/overview/leadership-and-board/
+    expect: ["Chief Executive Officer"]
+  - id: b2b-careers
+    category: b2b
+    url: https://www.atlassian.com/company/careers/all-jobs
+    expect: ["Atlassian"]
+
+  # --- documents
+  - id: doc-pdf
+    category: document
+    url: https://arxiv.org/pdf/1706.03762
+    expect: ["Attention Is All You Need", "Transformer"]
+    min_chars: 2000

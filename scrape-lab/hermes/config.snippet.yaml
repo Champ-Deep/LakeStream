@@ -1,0 +1,25 @@
+# Paste under the top level of ~/.hermes/config.yaml, then run:  hermes mcp test scrape_lab
+# Adjust /opt/LakeStream/scrape-lab to where you cloned this repo on the Hermes host.
+
+mcp_servers:
+  # 1) The team's main tool: smart_scrape / compare_engines / batch_scrape / scraper_status
+  scrape_lab:
+    command: /opt/LakeStream/scrape-lab/.venv/bin/python
+    args: ["-m", "scrapelab.mcp_server"]
+    # keys are read from /opt/LakeStream/scrape-lab/.env and ~/.hermes/.env
+
+  # 2) Raw engines, so people can also drive each one directly and compare in chat.
+  scrapling:
+    command: /opt/LakeStream/scrape-lab/.venv/bin/scrapling
+    args: ["mcp"]
+    tools:
+      include: [make_request, browser_fetch, browser_extract, browser_screenshot]
+
+  firecrawl:
+    command: npx
+    args: ["-y", "firecrawl-mcp"]
+    env:
+      FIRECRAWL_API_KEY: "${FIRECRAWL_API_KEY}"
+
+# Hermes' built-in web_search / web_extract already use Firecrawl as the web backend.
+# Leave that as-is: web_search stays useful for discovery; scraping goes through smart_scrape.

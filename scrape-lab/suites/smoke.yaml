@@ -1,0 +1,6 @@
+# 2-minute sanity check that every configured engine works on this host. Not a quality benchmark.
+cases:
+  - {id: pypi-scrapling, category: static, url: "https://pypi.org/project/scrapling/", expect: ["pip install scrapling"]}
+  - {id: pypi-firecrawl, category: static, url: "https://pypi.org/project/firecrawl-py/", expect: ["firecrawl"]}
+  - {id: nodejs-docs, category: static, url: "https://nodejs.org/en/learn/getting-started/introduction-to-nodejs", expect: ["Node.js"]}
+  - {id: github-readme, category: static, url: "https://github.com/D4Vinci/Scrapling", expect: ["Scrapling"]}

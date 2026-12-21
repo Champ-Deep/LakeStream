@@ -302,6 +302,74 @@ async def scrape_apollo(request: Request) -> ExecuteScrapeResponse:
     )
 
 
+@router.post("/page")
+async def scrape_page(request: Request):
+    """Fetch ONE URL now and return clean Markdown (no job queue).
+
+    Firecrawl-style single-page scrape, used by scrape-lab and the Hermes agent
+    to compare LakeStream with other engines on the same URL.
+
+    Body: {
+      url: str,
+      tier?: "lightpanda"|"playwright"|"playwright_proxy",  # omit to let escalation decide
+      only_main_content?: bool = true,
+      escalate?: bool = true   # escalate tiers on a block (needs the database)
+    }
+    Returns: {success, data: {markdown, title, status_code, tier_used, metadata, duration_ms}, error?}
+    """
+    import time
+
+    from src.models.scraping import ScrapingTier
+    from src.services.scraper import ScraperService
+
+    body = await request.json()
+    url = (body.get("url") or "").strip()
+    if not url:
+        return {"success": False, "error": "url is required"}
+
+    tier = None
+    if body.get("tier"):
+        try:
+            tier = ScrapingTier(body["tier"])
+        except ValueError:
+            valid = ", ".join(t.value for t in ScrapingTier)
+            return {"success": False, "error": f"Unknown tier '{body['tier']}'. Use one of: {valid}"}
+
+    escalation = None
+    if body.get("escalate", True):
+        try:
+            from src.services.escalation import EscalationService
+
+            escalation = EscalationService(await get_pool())
+        except Exception as e:  # no database: scrape without escalation
+            logger.warning("scrape_page_no_escalation", error=str(e))
+
+    started = time.perf_counter()
+    try:
+        result = await ScraperService(escalation_service=escalation).scrape(
+            url, tier=tier, only_main_content=body.get("only_main_content", True)
+        )
+    except Exception as e:
+        logger.error("scrape_page_failed", url=url, error=str(e))
+        return {"success": False, "error": f"Scrape failed: {e}"}
+    duration_ms = int((time.perf_counter() - started) * 1000)
+
+    meta = result.get("metadata", {}) or {}
+    if not result.get("success"):
+        return {"success": False, "error": result.get("error", "No content found"), "data": {"duration_ms": duration_ms}}
+    return {
+        "success": True,
+        "data": {
+            "markdown": result.get("markdown", ""),
+            "title": meta.get("og_title") or meta.get("title", ""),
+            "status_code": result.get("status_code"),
+            "tier_used": result.get("tier_used"),
+            "metadata": meta,
+            "duration_ms": duration_ms,
+        },
+    }
+
+
 @router.post("/extract")
 async def extract_structured(request: Request):
     """Extract structured data from a URL.

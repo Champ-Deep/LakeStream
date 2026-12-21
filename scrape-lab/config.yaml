@@ -1,0 +1,39 @@
+# scrape-lab configuration. ${VARS} are read from the environment (Hermes passes ~/.hermes/.env through).
+
+router:
+  # Cheapest first. The router escalates only when a page is blocked, challenged or too thin.
+  ladder: [scrapling_http, lakestream, scrapling_stealth, firecrawl]
+  min_chars: 400            # less Markdown than this counts as "thin" (JS shell, empty page)
+  max_cost_per_url: 0.01    # stop escalating once a URL has cost this much
+  respect_robots: true
+  user_agent: scrape-lab
+  memory_ttl_days: 14       # how long to remember "domain X needs engine Y"
+  domain_overrides: {}      # e.g. { g2.com: firecrawl, crunchbase.com: scrapling_stealth }
+
+engines:
+  scrapling_http:
+    impersonate: chrome
+    retries: 1
+    # proxy: http://user:pass@residential-proxy:8000
+
+  scrapling_stealth:
+    solve_cloudflare: true
+    disable_resources: true
+    concurrency: 2           # each one is a real browser; raise on bigger boxes
+    # proxy: http://user:pass@residential-proxy:8000
+
+  lakestream:
+    enabled: true
+    base_url: ${LAKESTREAM_URL}
+    api_key: ${LAKESTREAM_API_KEY}
+    cost_per_page: 0.0       # set our internal cost (proxy + compute) to compare fairly
+    # Defaults match LakeStream's POST /api/scrape/page (X-API-Key auth). Override only if that changes:
+    # path: /api/scrape/page
+    # body: { url: "{url}", only_main_content: true, tier: playwright }   # force a LakeStream tier
+
+  firecrawl:
+    api_key: ${FIRECRAWL_API_KEY}
+    # api_url: http://firecrawl.internal:3002   # self-hosted Firecrawl
+    cost_per_page: 0.00083   # check your plan
+    max_age: 0               # 0 = always fetch live; e.g. 172800000 (2 days) uses cache: faster, cheaper
+    # proxy: auto            # basic | stealth | auto (stealth costs more credits)
