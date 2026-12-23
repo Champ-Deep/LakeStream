@@ -122,8 +122,9 @@ async def report(
         await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
                            f"report:{key.id or key.product}:{idempotency_key}")
         before = await conn.fetchrow(
-            "SELECT * FROM record_reports WHERE key_id IS NOT DISTINCT FROM $1 "
-            "AND product = $2 AND idempotency_key = $3", key.id, key.product, idempotency_key)
+            "SELECT * FROM record_reports WHERE idempotency_key = $1 AND "
+            + ("key_id = $2" if key.id else "key_id IS NULL AND product = $2"),
+            idempotency_key, key.id or key.product)
         if before:
             # A signed event is known by its id alone, so its repeat is never refused.
             if key.id and before["body_hash"] != body_hash:

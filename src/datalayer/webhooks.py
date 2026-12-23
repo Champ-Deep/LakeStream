@@ -8,7 +8,6 @@ secret is changed.
 from __future__ import annotations
 
 import base64
-import binascii
 import hashlib
 import hmac
 import re
@@ -32,7 +31,7 @@ def _secrets(setting: str) -> list[bytes]:
     for secret in setting.split():
         try:
             raw = base64.b64decode(secret.removeprefix("whsec_"), validate=True)
-        except binascii.Error:
+        except ValueError:
             raw = b""
         if 24 <= len(raw) <= 64:
             found.append(raw)

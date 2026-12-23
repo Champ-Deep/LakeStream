@@ -103,7 +103,8 @@ Harbinger can report bounces by itself, with a signed `contact.bounced` event to
 3. Switch the app on in Harbinger. Its server also needs `OUTBOUND_WEBHOOKS=on`.
 
 A wrong signature, or one older than 5 minutes, gets a 401. The same event again
-changes nothing. Other events get a 204 and are not stored.
+changes nothing. Other events get a 204 and are not stored. All events together share one
+limit of 120 a minute. Over it Harbinger is told when to try again, and does.
 
 ## Rules it keeps
 

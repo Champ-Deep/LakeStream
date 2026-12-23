@@ -65,7 +65,7 @@ def _name_request(request: Request) -> None:
 
 def _check_size(request: Request) -> None:
     length = request.headers.get("content-length", "")
-    if not length.isdigit():
+    if not length.isdigit() or "transfer-encoding" in request.headers:
         raise ApiError("invalid_request", "A Content-Length header is required")
     if int(length) > MAX_BODY:
         raise ApiError("too_large", f"The body is over {MAX_BODY // 1024} KB")
@@ -114,7 +114,8 @@ async def _gate(
     request: Request, call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
     try:
-        await (_admit_webhook if request.url.path == webhooks.HARBINGER else admit)(request)
+        # The path that routing uses. request.url is built from the caller's Host header.
+        await (_admit_webhook if request.scope["path"] == webhooks.HARBINGER else admit)(request)
         response = await call_next(request)
     except Exception as e:
         response = error_response(request, as_api_error(e, request.state.request_id))
@@ -303,6 +304,8 @@ class Event(BaseModel):
 
 @v1.post("/webhooks/harbinger", operation_id="receiveHarbingerEvent", status_code=204)
 async def receive_harbinger_event(event: Event, request: Request) -> None:
+    if request.state.key.id is not None:
+        raise ApiError("unauthorized", "This route takes signed events, not an API key")
     if event.type != "contact.bounced":
         return
     try:

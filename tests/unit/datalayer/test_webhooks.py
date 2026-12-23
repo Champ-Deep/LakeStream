@@ -85,7 +85,8 @@ async def test_what_harbinger_did_not_just_sign_is_refused(pool, how):
     assert await pool.fetchval("SELECT count(*) FROM record_reports") == 0
 
 
-@pytest.mark.parametrize("setting", ["", "whsec_", "whsec_c2hvcnQ=", "whsec_not base64!"])
+@pytest.mark.parametrize("setting", [
+    "", "whsec_", "whsec_c2hvcnQ=", "whsec_not base64!", "whsec_abc\u201d"])
 async def test_without_a_usable_secret_everything_is_refused(pool, monkeypatch, setting):
     monkeypatch.setattr(get_settings(), "data_layer_harbinger_webhook_secrets", setting)
     for key in (KEY, b"", b"short"):
@@ -100,8 +101,18 @@ async def test_each_sender_and_a_changed_secret_work(pool, monkeypatch):
     assert (await send(event(), "evt_2", key=other)).status_code == 204
 
 
-async def test_an_api_key_is_no_signature(client):
-    refused(await client.post(webhooks.HARBINGER, json=event()), 401, "unauthorized")
+@pytest.mark.parametrize("host", ["dl.test", "x?", "x/#"])
+async def test_an_api_key_is_no_signature(pool, client, host):
+    resp = await client.post(webhooks.HARBINGER, json=event(),
+                             headers={"host": host, "webhook-id": "evt_1"})
+    refused(resp, 401, "unauthorized")
+    assert await pool.fetchval("SELECT count(*) FROM record_reports") == 0
+
+
+async def test_one_mistyped_secret_does_not_stop_the_others(pool, monkeypatch):
+    monkeypatch.setattr(get_settings(), "data_layer_harbinger_webhook_secrets",
+                        f"whsec_abc\u201d {SECRET}")
+    assert (await send(event())).status_code == 204
 
 
 @pytest.mark.parametrize("body", [
@@ -125,5 +136,6 @@ async def test_a_signed_event_that_makes_no_sense_is_a_bad_request(pool, body, f
     assert "asha.rao" not in resp.text
 
 
-async def test_a_body_that_is_too_large_is_not_read(pool):
+async def test_a_body_of_unknown_or_too_large_a_size_is_not_read(pool):
+    refused(await send(event(), **{"transfer-encoding": "chunked"}), 400, "invalid_request")
     refused(await send(b"x" * (65 * 1024)), 413, "too_large")
