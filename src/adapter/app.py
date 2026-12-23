@@ -15,6 +15,7 @@ Those routes need ``ADAPTER_API_TOKEN`` as X-API-Key or Bearer, and no database.
 ``/api/v1`` is the shared data layer (``src/datalayer``, ``openapi.yaml``). It
 has its own keys and needs ``DATA_LAYER_DATABASE_URL``; without it those routes
 answer 503 and the rest works as before. ``/docs`` shows ``openapi.yaml``.
+``/mcp`` offers the same actions as MCP tools.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from src.adapter import champset
 from src.api.routes.champset import FetchInput, RowsInput
 from src.config.settings import get_settings
+from src.datalayer import mcp
 from src.datalayer.api import v1
 from src.datalayer.db import close_pool
 from src.datalayer.lookups import clear_old_answers
@@ -56,7 +58,8 @@ async def _clear_old_answers() -> None:
 @contextlib.asynccontextmanager
 async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
     cleaning = asyncio.create_task(_clear_old_answers())
-    yield
+    async with mcp.running():
+        yield
     cleaning.cancel()
     await close_pool()
 
@@ -64,6 +67,7 @@ async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
 app = FastAPI(title="LakeStream ChampSet adapter", docs_url=None, redoc_url=None,
               lifespan=_lifespan)
 app.mount("/api/v1", v1)
+app.add_route("/mcp", mcp.Endpoint())
 
 
 def require_token(request: Request) -> None:

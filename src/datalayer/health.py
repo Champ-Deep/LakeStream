@@ -92,13 +92,17 @@ def _view(row: Any) -> dict[str, Any]:
             "created_at": stamp(row["created_at"])}
 
 
+def one_of(lookup_id: UUID | None, address: str | None) -> None:
+    if (lookup_id is None) == (address is None):
+        raise ApiError("invalid_request", "Give either lookup_id or address_uid")
+
+
 async def report(
     key: Key, problem: str, lookup_id: UUID | None, address: str | None, idempotency_key: str,
     request_id: str, actor_type: str = "api_key",
 ) -> tuple[dict[str, Any], bool]:
     """Flag every stored copy of a wrong answer. Returns the report and whether it is a repeat."""
-    if (lookup_id is None) == (address is None):
-        raise ApiError("invalid_request", "Give either lookup_id or address_uid")
+    one_of(lookup_id, address)
     body_hash = key_hash(json.dumps([problem, str(lookup_id), address]))
     async with (await get_pool()).acquire() as conn, conn.transaction():
         await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",

@@ -96,3 +96,17 @@ Dead links and missing pages do not count against a source.
   one API container.
 - Every key made or revoked, and every request a rule refused, adds a row to
   `audit`. A row never holds a key or the address that was asked for.
+
+## MCP
+
+`/mcp` offers the same seven actions as tools, over streamable HTTP, with the same key,
+scopes, cap and audit. It speaks MCP 2026-07-28 and 2025-11-25.
+
+```json
+{ "mcpServers": { "data-layer": { "type": "http", "url": "http://localhost:8090/mcp",
+  "headers": { "Authorization": "Bearer <key>" } } } }
+```
+
+`start_lookup` and `create_record_report` first answer with a preview. They run only when
+called again with `confirm: true` and the preview's `idempotency_key`, after the person
+agreed. Give an agent a key without `lookups:write` when it should never spend.

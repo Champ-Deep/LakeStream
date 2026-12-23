@@ -69,7 +69,7 @@ KINDS = {
 }
 
 
-def _tidy(kind_name: str, given: dict[str, str]) -> dict[str, str]:
+def tidy(kind_name: str, given: dict[str, str]) -> dict[str, str]:
     """The input in one form, so the same question always finds the same answer."""
     kind = KINDS[kind_name]
     out = {}
@@ -116,8 +116,9 @@ async def start(
     request_id: str, actor_type: str = "api_key",
 ) -> tuple[dict[str, Any], bool]:
     """Run one lookup. Returns it, and whether this was a repeat of an earlier request."""
-    tidy = _tidy(kind, given)
-    question = key_hash(json.dumps([kind, {k: v.lower() for k, v in tidy.items()}], sort_keys=True))
+    asked = tidy(kind, given)
+    question = key_hash(json.dumps(
+        [kind, {k: v.lower() for k, v in asked.items()}], sort_keys=True))
     body_hash = key_hash(json.dumps([kind, given, str(max_cost.normalize())], sort_keys=True))
     audit = {"actor_type": actor_type, "actor_id": key.product, "key_id": key.id,
              "owner_id": key.product, "action": "lookup.start", "target_type": "lookup",
@@ -164,7 +165,7 @@ async def start(
             "status, reserved_usd, address_uid) "
             "VALUES ($1, $2, $3, $4, $5, $6, 'running', $7, $8) RETURNING id",
             key.product, key.id, idempotency_key, body_hash, kind, question, max_cost,
-            address_uid(tidy["email"]) if kind == "email_check" else None)
+            address_uid(asked["email"]) if kind == "email_check" else None)
         # The call happens outside the database, so its audit row starts as pending.
         audit_id = await write_audit(conn, **audit, target_id=str(lookup_id), outcome="pending")
         await conn.execute(
@@ -172,7 +173,7 @@ async def start(
 
     async def run() -> dict[str, Any]:
         answer = await treg.call(
-            KINDS[kind].agent, {KINDS[kind].fields[k]: v for k, v in tidy.items()},
+            KINDS[kind].agent, {KINDS[kind].fields[k]: v for k, v in asked.items()},
             max_cost, str(lookup_id), key.product)
         return await _record(lookup_id, answer)
 

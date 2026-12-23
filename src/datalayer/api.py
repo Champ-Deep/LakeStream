@@ -6,7 +6,6 @@ the ecosystem contract and the older ``/fetch`` and ``/rows`` keep theirs.
 
 from __future__ import annotations
 
-import asyncio
 import re
 import time
 from collections import deque
@@ -52,81 +51,94 @@ def _check_rate(key: Key) -> None:
     calls.append(now)
 
 
-def _error(request: Request, e: ApiError) -> JSONResponse:
+def error_response(request: Request, e: ApiError) -> JSONResponse:
     headers = {"Retry-After": str(e.retry_after)} if e.retry_after is not None else None
     return JSONResponse(e.body(request.state.request_id), status_code=e.status, headers=headers)
+
+
+async def admit(request: Request) -> None:
+    """Request id, key, rate limit and body size, before anything else is read."""
+    given = request.headers.get("x-request-id", "")
+    request.state.request_id = (
+        given if re.fullmatch(r"[\x21-\x7e]{1,100}", given) else f"req_{uuid4().hex}")
+    kind, _, secret = request.headers.get("authorization", "").partition(" ")
+    key = await find_key(secret.strip()) if kind.lower() == "bearer" else None
+    if key is None:
+        raise ApiError("unauthorized", "A valid API key is required")
+    request.state.key = key
+    _check_rate(key)
+    if request.method not in ("GET", "HEAD"):
+        length = request.headers.get("content-length", "")
+        if not length.isdigit():
+            raise ApiError("invalid_request", "A Content-Length header is required")
+        if int(length) > MAX_BODY:
+            raise ApiError("too_large", f"The body is over {MAX_BODY // 1024} KB")
+
+
+def as_api_error(e: Exception, request_id: str) -> ApiError:
+    """What the caller is told about any failure."""
+    if isinstance(e, ApiError):
+        return e
+    if isinstance(e, (NotConfiguredError, OSError, TimeoutError, asyncpg.PostgresError,
+                      asyncpg.InterfaceError)):
+        log.error("data_layer_database_error", error=type(e).__name__)
+        return ApiError("unavailable", "The data layer's database cannot be reached",
+                        retry_after=30)
+    log.error("data_layer_error", request_id=request_id, exc_info=e)
+    return ApiError("internal", "Something went wrong on our side")
 
 
 @v1.middleware("http")
 async def _gate(
     request: Request, call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
-    """Request id, key, rate limit and body size, before the route sees anything."""
-    given = request.headers.get("x-request-id", "")
-    request.state.request_id = (
-        given if re.fullmatch(r"[\x21-\x7e]{1,100}", given) else f"req_{uuid4().hex}")
     try:
-        kind, _, secret = request.headers.get("authorization", "").partition(" ")
-        key = await find_key(secret.strip()) if kind.lower() == "bearer" else None
-        if key is None:
-            raise ApiError("unauthorized", "A valid API key is required")
-        request.state.key = key
-        _check_rate(key)
-        if request.method not in ("GET", "HEAD"):
-            length = request.headers.get("content-length", "")
-            if not length.isdigit():
-                raise ApiError("invalid_request", "A Content-Length header is required")
-            if int(length) > MAX_BODY:
-                raise ApiError("too_large", f"The body is over {MAX_BODY // 1024} KB")
+        await admit(request)
         response = await call_next(request)
-    except ApiError as e:
-        response = _error(request, e)
-    except (NotConfiguredError, OSError, TimeoutError, asyncpg.PostgresError,
-            asyncpg.InterfaceError) as e:
-        log.error("data_layer_database_error", error=type(e).__name__)
-        response = _error(request, ApiError(
-            "unavailable", "The data layer's database cannot be reached", retry_after=30))
-    except asyncio.CancelledError:
-        raise
-    except Exception:
-        log.exception("data_layer_error", request_id=request.state.request_id)
-        response = _error(request, ApiError("internal", "Something went wrong on our side"))
+    except Exception as e:
+        response = error_response(request, as_api_error(e, request.state.request_id))
     response.headers["X-Request-Id"] = request.state.request_id
     return response
 
 
-@v1.exception_handler(ApiError)
-async def _api_error(request: Request, e: ApiError) -> JSONResponse:
-    if e.status in (400, 402, 403):  # a rule said no
+async def audit_refusal(request: Request, e: ApiError, action: str, actor_type: str) -> None:
+    """One audit row when a rule said no."""
+    if e.status in (400, 402, 403):
         key: Key = request.state.key
         await write_audit(
-            await get_pool(), actor_type="api_key", actor_id=key.product, key_id=key.id,
-            owner_id=key.product, action=_action(request), target_type="request", count=0,
+            await get_pool(), actor_type=actor_type, actor_id=key.product, key_id=key.id,
+            owner_id=key.product, action=action, target_type="request", count=0,
             outcome="refused", reason=e.code, request_id=request.state.request_id)
-    return _error(request, e)
 
 
-def _action(request: Request) -> str:
-    return request.scope["route"].operation_id
+@v1.exception_handler(ApiError)
+async def _api_error(request: Request, e: ApiError) -> JSONResponse:
+    await audit_refusal(request, e, request.scope["route"].operation_id, "api_key")
+    return error_response(request, e)
+
+
+def bad_input(error: Any, loc: tuple[int | str, ...]) -> ApiError:
+    """Pydantic's first complaint in the contract's shape."""
+    if error["type"] == "json_invalid":
+        return ApiError("invalid_request", "The body is not valid JSON")
+    field = ""
+    for part in loc:
+        field += f"[{part}]" if isinstance(part, int) else f".{part}" if field else str(part)
+    message = f"{field}: {error['msg']}" if field else error["msg"]
+    return ApiError("invalid_request", message, field or None)
 
 
 @v1.exception_handler(RequestValidationError)
 async def _bad_request(request: Request, e: RequestValidationError) -> JSONResponse:
     first = e.errors()[0]
-    field = ""
-    for part in first["loc"][1:]:
-        field += f"[{part}]" if isinstance(part, int) else f".{part}" if field else str(part)
-    if first["type"] == "json_invalid":
-        return _error(request, ApiError("invalid_request", "The body is not valid JSON"))
-    message = f"{field}: {first['msg']}" if field else first["msg"]
-    return _error(request, ApiError("invalid_request", message, field or None))
+    return error_response(request, bad_input(first, first["loc"][1:]))  # [0] is "body"
 
 
 @v1.exception_handler(HTTPException)
 async def _http_error(request: Request, e: HTTPException) -> JSONResponse:
     if e.status_code in (404, 405):
-        return _error(request, ApiError("not_found", "There is no such route"))
-    return _error(request, ApiError("invalid_request", str(e.detail)))
+        return error_response(request, ApiError("not_found", "There is no such route"))
+    return error_response(request, ApiError("invalid_request", str(e.detail)))
 
 
 class Scope:
@@ -142,17 +154,17 @@ class Scope:
         return key
 
 
-class _Body(BaseModel):
+class Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class PageFetch(_Body):
+class PageFetch(Body):
     url: Annotated[str, Field(min_length=1, max_length=4000, pattern=r"^\s*[Hh][Tt][Tt][Pp][Ss]?://")]
     max_chars: Annotated[int, Field(ge=1, le=service.MAX_TEXT)] = 20_000
     fresh: bool = False
 
 
-class Search(_Body):
+class Search(Body):
     query: Annotated[str, Field(min_length=2, max_length=400, pattern=r"\S")]
     limit: Annotated[int, Field(ge=1, le=50)] = 10
     language: Annotated[str, Field(pattern=r"^[a-z]{2}(-[A-Z]{2})?$")] | None = None
@@ -173,7 +185,7 @@ async def search_web(
     return await service.search_web(body.query, body.limit, body.language, body.fresh)
 
 
-class LookupInput(_Body):
+class LookupInput(Body):
     email: Annotated[str, Field(max_length=320)] | None = None
     linkedin_url: Annotated[str, Field(max_length=500)] | None = None
     full_name: Annotated[str, Field(max_length=200)] | None = None
@@ -181,13 +193,13 @@ class LookupInput(_Body):
     company_name: Annotated[str, Field(max_length=200)] | None = None
 
 
-class Lookup(_Body):
+class Lookup(Body):
     kind: Literal["person", "company", "person_email", "email_check", "phone"]
     input: LookupInput
     max_cost_usd: Annotated[Decimal, Field(ge=Decimal("0.0001"), le=5, decimal_places=4)]
 
 
-def _idempotency_key(value: str | None) -> str:
+def idempotency_key_of(value: str | None) -> str:
     """The header, with or without the quotes the IETF draft puts around it."""
     value = (value or "").strip()
     if len(value) > 2 and value[0] == value[-1] == '"':
@@ -208,7 +220,7 @@ async def start_lookup(
 ) -> dict[str, Any]:
     lookup, replayed = await lookups.start(
         key, body.kind, body.input.model_dump(exclude_none=True), body.max_cost_usd,
-        _idempotency_key(idempotency_key), request.state.request_id)
+        idempotency_key_of(idempotency_key), request.state.request_id)
     if replayed:
         response.headers["Idempotent-Replayed"] = "true"
     return lookup
@@ -235,7 +247,7 @@ async def list_sources(
     return await health.list_sources(limit, cursor)
 
 
-class RecordReport(_Body):
+class RecordReport(Body):
     problem: Literal["hard_bounce", "wrong_person"]
     lookup_id: UUID | None = None
     address_uid: Annotated[str, Field(pattern=r"^per_[0-9a-f]{32}$")] | None = None
@@ -249,7 +261,7 @@ async def create_record_report(
 ) -> dict[str, Any]:
     report, replayed = await health.report(
         key, body.problem, body.lookup_id, body.address_uid,
-        _idempotency_key(idempotency_key), request.state.request_id)
+        idempotency_key_of(idempotency_key), request.state.request_id)
     if replayed:
         response.headers["Idempotent-Replayed"] = "true"
     return report
