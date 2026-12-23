@@ -64,8 +64,9 @@ How the money is counted:
   time, and settled to the real charge after it. Over a cap the answer is 402 and
   nothing is called.
 - When the charge is not known (a timeout, a slow provider), the whole amount stays
-  held, over midnight and month end too, and the lookup is `pending`. Reading it again checks with Treg. If it never
-  settles, `spend show` lists it, and a person looks it up at Treg and runs
+  held, over midnight and month end too, and the lookup is `pending`. Reading it
+  again, or asking the same question again, checks with Treg and is free. The
+  service also checks every hour. If it never settles, `spend show` lists it, and a person looks it up at Treg and runs
   `spend settle <id> <usd>`.
 - The same `Idempotency-Key` never pays twice. An answer bought in the last 30 days
   is given to every product for free. `from_cache` and the $0 cost show that it was

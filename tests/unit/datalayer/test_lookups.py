@@ -267,8 +267,43 @@ async def test_a_held_amount_stays_over_midnight_and_month_end(pool, client, cap
     fake.answer = httpx.ReadTimeout("slow")
     await look(client, body=ASK | {"max_cost_usd": 1})
     await pool.execute("UPDATE lookups SET created_at = created_at - interval '40 days'")
-    refused(await look(client, "k2"), 402, "spend_cap_reached")
+    other = ASK | {"input": {"full_name": "Asha Two", "company_domain": "acme.example"}}
+    refused(await look(client, "k2", other), 402, "spend_cap_reached")
     assert len(fake.calls) == 1
+
+
+def slow(_):
+    return httpx.Response(202, json={}, headers={"x-treg-call-id": "c7"})
+
+
+def finished(request):
+    if request.url.path.endswith("/result"):
+        return httpx.Response(200, json={"output": FOUND, "_treg": {"served_by": "b"}})
+    return httpx.Response(200, json={"charged_micro": 30000})
+
+
+async def test_asking_again_collects_the_pending_lookup(pool, client, cap, fake):
+    fake.answer = slow
+    first = (await look(client)).json()
+    fake.answer = finished
+    again = (await look(client, "k2")).json()
+    assert (again["id"], again["status"], again["cost_usd"]) == (first["id"], "done", 0.03)
+    assert [c.method for c in fake.calls] == ["POST", "GET", "GET"]
+    assert await pool.fetchval("SELECT count(*) FROM lookups") == 1
+
+
+async def test_the_same_question_at_the_same_time_is_paid_once(client, cap, fake):
+    got = await asyncio.gather(*(look(client, f"k{i}") for i in range(5)))
+    assert len(fake.calls) == 1 and {r.status_code for r in got} <= {201, 409}
+
+
+async def test_the_hourly_job_settles_what_nobody_read_again(client, cap, fake):
+    fake.answer = slow
+    await look(client)
+    fake.answer = finished
+    await lookups.collect_pending()
+    now = await left(client)
+    assert (now["spent_usd"], now["reserved_usd"]) == (0.03, 0)
 
 
 async def test_a_pending_lookup_is_collected_and_settled(pool, client, cap, fake):

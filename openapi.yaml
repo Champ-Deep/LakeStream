@@ -127,7 +127,8 @@ paths:
         charge after it. Over a cap nothing is called and nothing is spent. An
         answer bought in the last 30 days is given again for free. A miss is a 201
         with found false, and the provider can still charge for it. While status is
-        pending, read the lookup again and do not start another one.
+        pending, read the lookup again. Asking the same question again gives back the
+        pending lookup and never pays for a second one.
       x-scope: lookups:write
       parameters:
         - name: Idempotency-Key

@@ -38,26 +38,27 @@ from src.config.settings import get_settings
 from src.datalayer import mcp
 from src.datalayer.api import v1
 from src.datalayer.db import close_pool
-from src.datalayer.lookups import clear_old_answers
+from src.datalayer.lookups import clear_old_answers, collect_pending
 
 log = structlog.get_logger()
 
 OPENAPI = Path(__file__).parents[2] / "openapi.yaml"
 
 
-async def _clear_old_answers() -> None:
-    """Every hour, take personal data out of paid answers older than 30 days."""
+async def _hourly() -> None:
+    """Settle slow lookups, and take personal data out of answers older than 30 days."""
     while get_settings().data_layer_database_url:
-        try:
-            await clear_old_answers()
-        except Exception as e:  # the database may be away; the next hour tries again
-            log.warning("data_layer_clear_failed", error=type(e).__name__)
+        for job in (collect_pending, clear_old_answers):
+            try:
+                await job()
+            except Exception as e:  # the database may be away; the next hour tries again
+                log.warning("data_layer_job_failed", job=job.__name__, error=type(e).__name__)
         await asyncio.sleep(3600)
 
 
 @contextlib.asynccontextmanager
 async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
-    cleaning = asyncio.create_task(_clear_old_answers())
+    cleaning = asyncio.create_task(_hourly())
     async with mcp.running():
         yield
     cleaning.cancel()

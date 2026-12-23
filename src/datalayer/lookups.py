@@ -141,6 +141,17 @@ async def start(
                                "A request with this Idempotency-Key is still running")
             return _view(before), True
 
+        # The same question may still be open under another key. Asking Treg about that
+        # one is free, a second call would be paid. The lock lasts until this one is stored.
+        await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+                           f"question:{key.product}:{question}")
+        still_open = await conn.fetchrow(
+            "SELECT id, status FROM lookups WHERE product = $1 AND kind = $2 AND input_hash = $3 "
+            "AND (status = 'pending' OR status = 'running' AND created_at > now() - $4::interval) "
+            "ORDER BY created_at DESC LIMIT 1", key.product, kind, question, STUCK)
+        if still_open and still_open["status"] == "running":
+            raise ApiError("request_in_progress", "The same lookup is still running")
+
         await hold_reports(conn)
         # An answer that arrived flagged is a wrong one bought again. It is given back
         # with its flag, or every new request would pay for it once more.
@@ -161,19 +172,24 @@ async def start(
             await write_audit(conn, **audit, target_id=str(row["id"]), outcome="ok")
             return _view(row), False
 
-        await spend.check(conn, key.product, max_cost)
-        if not treg.configured():
-            raise ApiError("unavailable", "Paid lookups are not set up on this server")
-        lookup_id = await conn.fetchval(
-            "INSERT INTO lookups (product, key_id, idempotency_key, body_hash, kind, input_hash, "
-            "status, reserved_usd, address_uid) "
-            "VALUES ($1, $2, $3, $4, $5, $6, 'running', $7, $8) RETURNING id",
-            key.product, key.id, idempotency_key, body_hash, kind, question, max_cost,
-            address_uid(asked["email"]) if kind == "email_check" else None)
-        # The call happens outside the database, so its audit row starts as pending.
-        audit_id = await write_audit(conn, **audit, target_id=str(lookup_id), outcome="pending")
-        await conn.execute(
-            "UPDATE lookups SET audit_id = $2 WHERE id = $1", lookup_id, audit_id)
+        if not still_open:
+            await spend.check(conn, key.product, max_cost)
+            if not treg.configured():
+                raise ApiError("unavailable", "Paid lookups are not set up on this server")
+            lookup_id = await conn.fetchval(
+                "INSERT INTO lookups (product, key_id, idempotency_key, body_hash, kind, "
+                "input_hash, status, reserved_usd, address_uid) "
+                "VALUES ($1, $2, $3, $4, $5, $6, 'running', $7, $8) RETURNING id",
+                key.product, key.id, idempotency_key, body_hash, kind, question, max_cost,
+                address_uid(asked["email"]) if kind == "email_check" else None)
+            # The call happens outside the database, so its audit row starts as pending.
+            audit_id = await write_audit(
+                conn, **audit, target_id=str(lookup_id), outcome="pending")
+            await conn.execute(
+                "UPDATE lookups SET audit_id = $2 WHERE id = $1", lookup_id, audit_id)
+
+    if still_open:
+        return await get(key, str(still_open["id"])), False
 
     async def run() -> dict[str, Any]:
         answer = await treg.call(
@@ -243,6 +259,18 @@ async def get(key: Key, lookup_id: str) -> dict[str, Any]:
     if row["status"] == "pending" and row["treg_call_id"] and treg.configured():
         return await _record(row["id"], await treg.collect(row["treg_call_id"]))
     return _view(row)
+
+
+async def collect_pending() -> None:
+    """Settle the slow lookups nobody read again, so they stop holding money."""
+    if not treg.configured():
+        return
+    rows = await (await get_pool()).fetch(
+        "SELECT id, treg_call_id FROM lookups WHERE status = 'pending' "
+        "AND treg_call_id IS NOT NULL AND created_at > now() - $1::interval "
+        "ORDER BY random() LIMIT 200", KEEP)
+    for row in rows:
+        await _record(row["id"], await treg.collect(row["treg_call_id"]))
 
 
 async def clear_old_answers() -> int:
