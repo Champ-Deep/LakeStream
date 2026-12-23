@@ -64,11 +64,20 @@ How the money is counted:
   is held against the daily and the monthly cap before the call, one request at a
   time, and settled to the real charge after it. Over a cap the answer is 402 and
   nothing is called.
+- `max_cost_usd` is passed to Treg. Where a provider takes a limit it cannot be passed.
+  For other providers Treg only compares it with its estimate before the call, so a real
+  charge can be higher. The ledger counts the real charge, so one such call can go over
+  the cap and the next one is refused.
 - When the charge is not known (a timeout, a slow provider), the whole amount stays
-  held, over midnight and month end too, and the lookup is `pending`. Reading it
-  again, or asking the same question again, checks with Treg and is free. The
-  service also checks every hour. If it never settles, `spend show` lists it, and a person looks it up at Treg and runs
-  `spend settle <id> <usd>`.
+  held, over midnight and month end too, and the lookup is `pending`.
+  - Treg named the call: reading the lookup again, or asking the same question again,
+    checks with Treg and is free. The service also checks every hour. After an hour with
+    no result and a charge of $0 it is settled as failed.
+  - Treg never answered (a timeout): asking the same question again within 24 hours sends
+    the same request with the same reference and uses the money already held. Reading it
+    or the hourly check cannot help, because the question itself is not stored.
+  - If it never settles, `spend show` lists it, and a person looks it up at Treg and runs
+    `spend settle <id> <usd>`.
 - The same `Idempotency-Key` never pays twice. An answer bought in the last 30 days
   is given to every product for free. `from_cache` and the $0 cost show that it was
   bought before, never by whom. After that the answer and the hashes of the question
