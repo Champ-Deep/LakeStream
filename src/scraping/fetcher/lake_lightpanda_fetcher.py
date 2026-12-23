@@ -8,6 +8,7 @@ from src.config.constants import TIER_COSTS
 from src.config.settings import get_settings
 from src.models.scraping import FetchOptions, FetchResult, ScrapingTier
 from src.scraping.fetcher.base import BaseFetcher
+from src.utils.egress import guard_proxy_url
 
 log = structlog.get_logger()
 
@@ -125,6 +126,7 @@ class LakeLightPandaFetcher(BaseFetcher):
                 self._http_fetcher.get,
                 url,
                 timeout=options.timeout / 1000,
+                proxy=guard_proxy_url(),
             )
             html = response.html_content
             status_code = response.status

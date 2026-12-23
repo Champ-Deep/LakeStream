@@ -689,9 +689,13 @@ async def extract_pdf_content(url: str) -> str:
     import httpx
 
     from src.scraping.parser.pdf_parser import parse_pdf, pdf_to_markdown
+    from src.utils.egress import ensure_safe_url, guard_proxy_url
 
     try:
-        async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+        await ensure_safe_url(url)
+        async with httpx.AsyncClient(
+            timeout=30, follow_redirects=True, proxy=guard_proxy_url(),
+        ) as client:
             resp = await client.get(url)
             if resp.status_code != 200:
                 return json.dumps({

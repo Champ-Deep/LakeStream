@@ -8,6 +8,7 @@ from selectolax.parser import HTMLParser
 
 from src.models.scraping import FetchOptions, FetchResult, ScrapingTier
 from src.scraping.fetcher.factory import create_fetcher
+from src.utils.egress import guard_proxy_url
 from src.utils.url import ensure_scheme, is_valid_scrape_url, normalize_url
 
 log = structlog.get_logger()
@@ -117,7 +118,9 @@ class CrawlerService:
 
         all_urls: set[str] = set()
 
-        async with httpx.AsyncClient(timeout=10.0, follow_redirects=True) as client:
+        async with httpx.AsyncClient(
+            timeout=10.0, follow_redirects=True, proxy=guard_proxy_url(),
+        ) as client:
             for path in SITEMAP_PATHS:
                 sitemap_url = urljoin(base_url, path)
                 try:

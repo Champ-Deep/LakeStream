@@ -18,6 +18,7 @@ from src.services.proxy_health import (
     ProxyHealthTracker,
     get_region_headers,
 )
+from src.utils.egress import guard_browser_proxy
 
 log = structlog.get_logger()
 
@@ -112,6 +113,8 @@ class LakePlaywrightProxyFetcher(BaseFetcher):
                 async with async_playwright() as p:
                     browser = await p.chromium.launch(
                         headless=settings.playwright_headless,
+                        # Used when this attempt has no provider proxy of its own.
+                        proxy=guard_browser_proxy(),
                     )
                     context = None
                     page = None

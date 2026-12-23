@@ -18,6 +18,7 @@ own. The job pipeline (``/api/scrape/execute``) is unchanged for the dashboard.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import time
 from collections import Counter
 from typing import Any
@@ -67,10 +68,14 @@ async def fetch_page(
     """One URL in, readable text out (ChampSet fetch provider contract)."""
     from src.scraping.parser.markdown import content_hash
     from src.services.scraper import ScraperService
+    from src.utils.egress import ResolveError, ensure_safe_url
 
     url = url.strip()
     if not url.startswith(("http://", "https://")):
         url = f"https://{url}"
+    # A refused address is the caller's mistake (422); a dead name is just a failed fetch.
+    with contextlib.suppress(ResolveError):
+        await ensure_safe_url(url)
     result = await ScraperService().scrape(url, tier=_tier(tier), only_main_content=True)
     markdown = result.get("markdown") or ""
     if max_chars:

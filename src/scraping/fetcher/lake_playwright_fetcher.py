@@ -10,6 +10,7 @@ from src.models.scraping import FetchOptions, FetchResult, ScrapingTier
 from src.scraping.fetcher import stealth_fallback
 from src.scraping.fetcher.base import BaseFetcher
 from src.scraping.fetcher.resource_blocking import log_block_stats, maybe_install_resource_blocking
+from src.utils.egress import guard_browser_proxy, guard_proxy_url
 
 log = structlog.get_logger()
 
@@ -68,7 +69,9 @@ class LakePlaywrightFetcher(BaseFetcher):
 
             # Launch Playwright browser
             async with async_playwright() as p:
-                browser = await p.chromium.launch(headless=settings.playwright_headless)
+                browser = await p.chromium.launch(
+                    headless=settings.playwright_headless, proxy=guard_browser_proxy(),
+                )
                 context = None
                 page = None
 
@@ -188,7 +191,9 @@ class LakePlaywrightFetcher(BaseFetcher):
         import httpx
 
         try:
-            async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+            async with httpx.AsyncClient(
+                timeout=30, follow_redirects=True, proxy=guard_proxy_url(),
+            ) as client:
                 resp = await client.get(url)
                 duration_ms = int((time.time() - start) * 1000)
 

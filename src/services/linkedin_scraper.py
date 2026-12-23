@@ -23,6 +23,7 @@ from src.services.session_manager import (
     AuthenticatedSessionManager,
     random_delay,
 )
+from src.utils.egress import guard_browser_proxy
 
 log = structlog.get_logger()
 
@@ -191,7 +192,9 @@ class LinkedInScraper:
         all_contacts: list[dict] = []
 
         async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=settings.playwright_headless)
+            browser = await p.chromium.launch(
+                headless=settings.playwright_headless, proxy=guard_browser_proxy(),
+            )
 
             try:
                 context, session_data = await self._session_mgr.create_browser_context(
@@ -273,7 +276,9 @@ class LinkedInScraper:
             await self._session_mgr.create_session(DOMAIN, cookies)
 
         async with async_playwright() as p:
-            browser = await p.chromium.launch(headless=settings.playwright_headless)
+            browser = await p.chromium.launch(
+                headless=settings.playwright_headless, proxy=guard_browser_proxy(),
+            )
 
             try:
                 context, _ = await self._session_mgr.create_browser_context(

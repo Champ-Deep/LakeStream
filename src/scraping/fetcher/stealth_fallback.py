@@ -35,6 +35,7 @@ from typing import Any
 import structlog
 
 from src.scraping.fetcher.captcha_detector import detect_captcha
+from src.utils.egress import guard_browser_proxy
 
 log = structlog.get_logger()
 
@@ -218,6 +219,7 @@ async def rescue(
     """Try each stealth engine; return the first page that is not a refusal, else None."""
     if not getattr(settings, "playwright_stealth_fallback", True):
         return None
+    proxy = proxy or guard_browser_proxy()
     timeout_ms = max(int(getattr(settings, "playwright_timeout_ms", 30_000)), 60_000)
     max_wait_s = int(getattr(settings, "playwright_challenge_wait_s", 30))
     headless = bool(getattr(settings, "playwright_headless", True))
