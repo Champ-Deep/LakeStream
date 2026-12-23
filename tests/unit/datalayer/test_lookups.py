@@ -12,7 +12,8 @@ import pytest
 
 from src.config.settings import get_settings
 from src.datalayer import db, keys, lookups, spend, treg
-from tests.unit.datalayer.test_api import fits, refused
+
+from .test_api import fits, refused
 
 ASK = {"kind": "person_email", "max_cost_usd": 0.10,
        "input": {"full_name": "Asha Rao", "company_domain": "acme.example"}}
