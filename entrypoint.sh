@@ -2,7 +2,10 @@
 set -e
 
 if [ "$SERVICE_MODE" = "adapter" ]; then
-    # ChampSet adapter: stateless, no database, no queue, no migrations.
+    # ChampSet adapter: stateless. The data layer (/api/v1) has its own database.
+    if [ -n "$DATA_LAYER_DATABASE_URL" ]; then
+        python -m src.datalayer.db
+    fi
     echo "=== Starting ChampSet adapter on port ${PORT:-8080} ==="
     exec uvicorn src.adapter.app:app --host 0.0.0.0 --port "${PORT:-8080}"
 fi

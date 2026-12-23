@@ -1,0 +1,45 @@
+# The shared data layer on our own server: the API (with its browser inside) and Postgres.
+# Copy the four values below into .env.datalayer, then:
+#   docker compose --env-file .env.datalayer -f docker-compose.datalayer.yml up -d --build
+# See docs/DATA_LAYER.md.
+name: datalayer
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.adapter
+    environment:
+      SERVICE_MODE: adapter
+      PORT: "8080"
+      DATA_LAYER_DATABASE_URL: postgresql://datalayer:${DATA_LAYER_DB_PASSWORD:?set it}@postgres:5432/datalayer
+      LAKECURRENT_BASE_URL: ${DATA_LAYER_SEARCH_URL:?set it}
+      ADAPTER_API_TOKEN: ${ADAPTER_API_TOKEN:-}
+      # LakeStream's settings need it to start. Nothing here signs a login with it.
+      JWT_SECRET: ${JWT_SECRET:?set it}
+    ports:
+      # Only this machine. Put the server's own TLS proxy in front of it.
+      - "127.0.0.1:8090:8080"
+    shm_size: "2gb" # Chromium needs more than Docker's 64 MB
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: datalayer
+      POSTGRES_USER: datalayer
+      POSTGRES_PASSWORD: ${DATA_LAYER_DB_PASSWORD:?set it}
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U datalayer"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  data:

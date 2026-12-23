@@ -1,4 +1,4 @@
-"""Standalone ChampSet adapter service: no database, no Redis, no job queue.
+"""Standalone ChampSet adapter and data layer service: no Redis, no job queue.
 
 Run it with ``SERVICE_MODE=adapter ./entrypoint.sh`` or
 ``uvicorn src.adapter.app:app``. It is what the Cloudflare Container in
@@ -10,21 +10,43 @@ Run it with ``SERVICE_MODE=adapter ./entrypoint.sh`` or
 
 ``/api/champset/fetch`` and ``/api/champset/rows`` are accepted too, so a
 caller can use the same paths against this service and the full app.
-Every route but /health needs ``ADAPTER_API_TOKEN`` as X-API-Key or Bearer.
+Those routes need ``ADAPTER_API_TOKEN`` as X-API-Key or Bearer, and no database.
+
+``/api/v1`` is the shared data layer (``src/datalayer``, ``openapi.yaml``). It
+has its own keys and needs ``DATA_LAYER_DATABASE_URL``; without it those routes
+answer 503 and the rest works as before. ``/docs`` shows ``openapi.yaml``.
 """
 
 from __future__ import annotations
 
+import contextlib
 import hmac
+from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.responses import FileResponse, HTMLResponse
 
 from src.adapter import champset
 from src.api.routes.champset import FetchInput, RowsInput
 from src.config.settings import get_settings
+from src.datalayer.api import v1
+from src.datalayer.db import close_pool
 
-app = FastAPI(title="LakeStream ChampSet adapter", docs_url=None, redoc_url=None)
+OPENAPI = Path(__file__).parents[2] / "openapi.yaml"
+
+
+@contextlib.asynccontextmanager
+async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
+    yield
+    await close_pool()
+
+
+app = FastAPI(title="LakeStream ChampSet adapter", docs_url=None, redoc_url=None,
+              lifespan=_lifespan)
+app.mount("/api/v1", v1)
 
 
 def require_token(request: Request) -> None:
@@ -42,6 +64,16 @@ def require_token(request: Request) -> None:
 @app.get("/health")
 async def health() -> dict[str, Any]:
     return {"status": "ok", "service": "lakestream-champset-adapter"}
+
+
+@app.get("/openapi.yaml")
+async def openapi_file() -> FileResponse:
+    return FileResponse(OPENAPI, media_type="application/yaml")
+
+
+@app.get("/docs")
+async def docs() -> HTMLResponse:
+    return get_swagger_ui_html(openapi_url="/openapi.yaml", title="Data layer API")
 
 
 @app.post("/fetch", dependencies=[Depends(require_token)])
