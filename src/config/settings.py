@@ -110,6 +110,9 @@ class Settings(BaseSettings):
     # also has a spend cap that starts at $0 (python -m src.datalayer.spend).
     data_layer_treg_key: str = ""
     data_layer_treg_url: str = "https://treg.to"
+    # The whsec_ secrets Harbinger signs its events with, separated by spaces.
+    # Empty = every event is refused.
+    data_layer_harbinger_webhook_secrets: str = ""
 
     # OpenRouter LLM extraction (AI-powered structured extraction)
     openrouter_api_key: str = ""  # Empty = AI extraction disabled

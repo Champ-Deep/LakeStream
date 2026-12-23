@@ -16,6 +16,7 @@ stay on the same address.
    | `JWT_SECRET` | `openssl rand -hex 32` |
    | `DATA_LAYER_SEARCH_URL` | The address of a LakeCurrent or SearXNG server. SearXNG needs its `json` format switched on. |
    | `DATA_LAYER_TREG_KEY` | A Treg token. Leave it empty and paid lookups answer 503. |
+   | `DATA_LAYER_HARBINGER_WEBHOOK_SECRETS` | Only for events from Harbinger, see [Bounces from Harbinger](#bounces-from-harbinger) |
    | `ADAPTER_API_TOKEN` | Only for the older `/fetch` and `/rows` |
 
 2. Start it. The tables are created on the first start.
@@ -72,8 +73,8 @@ How the money is counted:
   is given to every product for free. `from_cache` and the $0 cost show that it was
   bought before, never by whom. After that the answer and the hashes of the question
   are erased, and the spend row stays.
-- Two requests for the same new question with different keys, at the same moment,
-  both pay.
+- Two products that ask the same new question at the same moment both pay. Inside one
+  product the second request gets a 409 until the first is stored.
 - An error here is never a reason to call Treg directly, or the cap means nothing.
 
 ## Wrong records and health scores
@@ -87,6 +88,22 @@ it back flagged and free. Two hashes stay for that, of the address and of the an
 `GET /api/v1/sources` gives each source a score from 0 to 100 over 7 days: the share of
 usable answers times the share not reported wrong. Under 20 calls there is no score.
 Dead links and missing pages do not count against a source.
+
+## Bounces from Harbinger
+
+Harbinger can report bounces by itself, with a signed `contact.bounced` event to
+`POST /api/v1/webhooks/harbinger`. It does the same as a `hard_bounce` report by
+`address_uid`. A person switches it on:
+
+1. In Harbinger, Settings, Connected apps: add `https://<this server>/api/v1/webhooks/harbinger`
+   with the event `contact.bounced`. Harbinger shows a secret once.
+2. Put the secret in `DATA_LAYER_HARBINGER_WEBHOOK_SECRETS` here and restart. Harbinger
+   sends one person's bounces for each app added, so several people need several secrets,
+   separated by spaces. A changed secret can stand next to the old one the same way.
+3. Switch the app on in Harbinger. Its server also needs `OUTBOUND_WEBHOOKS=on`.
+
+A wrong signature, or one older than 5 minutes, gets a 401. The same event again
+changes nothing. Other events get a 204 and are not stored.
 
 ## Rules it keeps
 

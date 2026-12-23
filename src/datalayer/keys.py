@@ -29,7 +29,7 @@ SCOPES = ("pages:read", "search:read", "lookups:read", "lookups:write", "spend:r
 
 @dataclass(frozen=True)
 class Key:
-    id: UUID
+    id: UUID | None  # None for a signed webhook, which has no key
     product: str
     scopes: frozenset[str]
 

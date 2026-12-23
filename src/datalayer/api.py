@@ -20,11 +20,11 @@ import structlog
 from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.exceptions import HTTPException
 
 from src.config.settings import get_settings
-from src.datalayer import health, lookups, service
+from src.datalayer import health, lookups, service, webhooks
 from src.datalayer.db import NotConfiguredError, get_pool, write_audit
 from src.datalayer.errors import ApiError
 from src.datalayer.keys import Key, find_key
@@ -57,11 +57,23 @@ def error_response(request: Request, e: ApiError) -> JSONResponse:
     return JSONResponse(e.body(request.state.request_id), status_code=e.status, headers=headers)
 
 
-async def admit(request: Request) -> None:
-    """Request id, key, rate limit and body size, before anything else is read."""
+def _name_request(request: Request) -> None:
     given = request.headers.get("x-request-id", "")
     request.state.request_id = (
         given if re.fullmatch(r"[\x21-\x7e]{1,100}", given) else f"req_{uuid4().hex}")
+
+
+def _check_size(request: Request) -> None:
+    length = request.headers.get("content-length", "")
+    if not length.isdigit():
+        raise ApiError("invalid_request", "A Content-Length header is required")
+    if int(length) > MAX_BODY:
+        raise ApiError("too_large", f"The body is over {MAX_BODY // 1024} KB")
+
+
+async def admit(request: Request) -> None:
+    """Request id, key, rate limit and body size, before anything else is read."""
+    _name_request(request)
     kind, _, secret = request.headers.get("authorization", "").partition(" ")
     key = await find_key(secret.strip()) if kind.lower() == "bearer" else None
     if key is None:
@@ -69,11 +81,15 @@ async def admit(request: Request) -> None:
     request.state.key = key
     _check_rate(key)
     if request.method not in ("GET", "HEAD"):
-        length = request.headers.get("content-length", "")
-        if not length.isdigit():
-            raise ApiError("invalid_request", "A Content-Length header is required")
-        if int(length) > MAX_BODY:
-            raise ApiError("too_large", f"The body is over {MAX_BODY // 1024} KB")
+        _check_size(request)
+
+
+async def _admit_webhook(request: Request) -> None:
+    """The same for a signed event: the signature over the raw body stands in for a key."""
+    _name_request(request)
+    _check_size(request)
+    request.state.key = webhooks.check_signature(request.headers, await request.body())
+    _check_rate(request.state.key)
 
 
 def as_api_error(e: Exception, request_id: str) -> ApiError:
@@ -98,7 +114,7 @@ async def _gate(
     request: Request, call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
     try:
-        await admit(request)
+        await (_admit_webhook if request.url.path == webhooks.HARBINGER else admit)(request)
         response = await call_next(request)
     except Exception as e:
         response = error_response(request, as_api_error(e, request.state.request_id))
@@ -118,7 +134,8 @@ async def audit_refusal(request: Request, e: ApiError, action: str, actor_type: 
 
 @v1.exception_handler(ApiError)
 async def _api_error(request: Request, e: ApiError) -> JSONResponse:
-    await audit_refusal(request, e, request.scope["route"].operation_id, "api_key")
+    await audit_refusal(request, e, request.scope["route"].operation_id,
+                        "api_key" if request.state.key.id else "webhook")
     return error_response(request, e)
 
 
@@ -270,3 +287,30 @@ async def create_record_report(
     if replayed:
         response.headers["Idempotent-Replayed"] = "true"
     return report
+
+
+class Bounce(BaseModel):
+    problem: str
+    address_uid: Annotated[str, Field(pattern=r"^per_[0-9a-f]{32}$")]
+
+
+class Event(BaseModel):
+    """A sender may add fields and events, so what is not known here is left alone."""
+
+    type: str
+    data: dict[str, Any]
+
+
+@v1.post("/webhooks/harbinger", operation_id="receiveHarbingerEvent", status_code=204)
+async def receive_harbinger_event(event: Event, request: Request) -> None:
+    if event.type != "contact.bounced":
+        return
+    try:
+        bounce = Bounce.model_validate(event.data)
+    except ValidationError as e:
+        first = e.errors()[0]
+        raise bad_input(first, ("data", *first["loc"])) from None
+    if bounce.problem == "hard_bounce":
+        await health.report(
+            request.state.key, "hard_bounce", None, bounce.address_uid,
+            request.headers["webhook-id"], request.state.request_id, "webhook")

@@ -120,12 +120,13 @@ async def report(
     body_hash = key_hash(json.dumps([problem, str(lookup_id), address]))
     async with (await get_pool()).acquire() as conn, conn.transaction():
         await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
-                           f"report:{key.id}:{idempotency_key}")
+                           f"report:{key.id or key.product}:{idempotency_key}")
         before = await conn.fetchrow(
-            "SELECT * FROM record_reports WHERE key_id = $1 AND idempotency_key = $2",
-            key.id, idempotency_key)
+            "SELECT * FROM record_reports WHERE key_id IS NOT DISTINCT FROM $1 "
+            "AND product = $2 AND idempotency_key = $3", key.id, key.product, idempotency_key)
         if before:
-            if before["body_hash"] != body_hash:
+            # A signed event is known by its id alone, so its repeat is never refused.
+            if key.id and before["body_hash"] != body_hash:
                 raise ApiError("idempotency_key_reused",
                                "This Idempotency-Key was used with a different body")
             return _view(before), True

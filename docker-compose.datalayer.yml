@@ -17,6 +17,8 @@ services:
       ADAPTER_API_TOKEN: ${ADAPTER_API_TOKEN:-}
       # Empty = no paid lookups. Each product also has a spend cap that starts at $$0.
       DATA_LAYER_TREG_KEY: ${DATA_LAYER_TREG_KEY:-}
+      # Empty = events from Harbinger are refused.
+      DATA_LAYER_HARBINGER_WEBHOOK_SECRETS: ${DATA_LAYER_HARBINGER_WEBHOOK_SECRETS:-}
       # LakeStream's settings need it to start. Nothing here signs a login with it.
       JWT_SECRET: ${JWT_SECRET:?set it}
     ports:

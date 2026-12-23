@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from src.config.settings import get_settings
-from src.datalayer import db, keys, service
+from src.datalayer import db, keys, service, webhooks
 from src.datalayer.api import Scope, v1
 from src.models.scraping import ScrapingTier
 
@@ -85,8 +85,11 @@ def _routes():
 
 
 def test_openapi_file_and_routes_match():
-    in_file = {f"{m.upper()} {path}": (op["operationId"], op["x-scope"])
-               for path, item in SPEC["paths"].items() for m, op in item.items() if m in METHODS}
+    ops = {f"{m.upper()} {path}": op
+           for path, item in SPEC["paths"].items() for m, op in item.items() if m in METHODS}
+    in_file = {name: (op["operationId"], *([op["x-scope"]] if "x-scope" in op else []))
+               for name, op in ops.items()}
+    assert [n for n, op in ops.items() if "x-scope" not in op] == [f"POST {webhooks.HARBINGER}"]
     assert dict(_routes()) == in_file and in_file
 
 

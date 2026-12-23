@@ -353,12 +353,83 @@ paths:
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
+  /api/v1/webhooks/harbinger:
+    post:
+      operationId: receiveHarbingerEvent
+      tags: [Data quality]
+      summary: Receive a signed event from Harbinger
+      description: >-
+        Called by Harbinger, not by people. contact.bounced with the problem hard_bounce flags
+        every stored answer with that address, like createRecordReport. Any other event is
+        accepted and left alone. The same webhook-id again changes nothing. Signed as in
+        section 4 of the ecosystem contract, which follows standardwebhooks.com.
+      security:
+        - webhookSignature: []
+      parameters:
+        - name: webhook-id
+          in: header
+          required: true
+          description: The event's id, the same on every retry.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+          example: evt_01JFV8Q4ZT
+        - name: webhook-timestamp
+          in: header
+          required: true
+          description: The time of this attempt in Unix seconds, at most 5 minutes from now.
+          schema: { type: string, pattern: "^[0-9]{1,12}$" }
+          example: "1798020902"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [type, data]
+              properties:
+                type: { type: string }
+                data:
+                  type: object
+                  description: For contact.bounced, problem and address_uid are needed.
+                  properties:
+                    problem: { type: string }
+                    address_uid: { type: string, pattern: "^per_[0-9a-f]{32}$" }
+            example:
+              id: evt_01JFV8Q4ZT
+              type: contact.bounced
+              timestamp: "2026-12-23T10:15:02Z"
+              api_version: v1
+              source: harbinger
+              data:
+                person_uids: [per_ee26e56c46c9737cd590e6042709fcc0]
+                address_uid: per_e35ebda5499ae225fc8d48957d624c1c
+                company_id: acme.example
+                field: email
+                problem: hard_bounce
+      responses:
+        "204":
+          description: Stored, or nothing to store.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
 components:
   securitySchemes:
     apiKey:
       type: http
       scheme: bearer
       description: A key that starts with dl_live_, made on the server for one product. Shown once. The scope each route needs is in x-scope.
+    webhookSignature:
+      type: apiKey
+      in: header
+      name: webhook-signature
+      description: >-
+        One or more signatures separated by spaces. Each is v1, and then the base64 HMAC-SHA256
+        of webhook-id, a dot, webhook-timestamp, a dot and the raw body.
 
   headers:
     RequestId:
@@ -379,7 +450,7 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: "url: this address is not on the public web", code: invalid_request, field: url, request_id: req_01JFV7M2Q8 }
     Unauthorized:
-      description: No key, or a key that is unknown, expired or revoked.
+      description: No key, or a key that is unknown, expired or revoked. For an event, a signature that is missing, wrong or too old.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
