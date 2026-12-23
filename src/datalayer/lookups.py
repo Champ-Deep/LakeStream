@@ -26,6 +26,11 @@ log = structlog.get_logger()
 KEEP = timedelta(days=30)
 # Longer than a call can take. A lookup still running then was cut off.
 STUCK = timedelta(minutes=4)
+# A slow job with no result and no charge by then has failed.
+OVERDUE = timedelta(hours=1)
+# How long a lost request may be sent again. Treg does not say how long it knows a
+# reference, and one it forgot would be paid twice.
+RESEND = timedelta(hours=24)
 
 
 @dataclass(frozen=True)
@@ -109,6 +114,7 @@ def _view(row: Any) -> dict[str, Any]:
 
 
 _tasks: set[asyncio.Task[Any]] = set()
+_resending: set[UUID] = set()  # the service runs as one process
 
 
 async def start(
@@ -145,14 +151,18 @@ async def start(
         # one is free, a second call would be paid. The lock lasts until this one is stored.
         await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
                            f"question:{key.product}:{question}")
+        await hold_reports(conn)
         still_open = await conn.fetchrow(
-            "SELECT id, status FROM lookups WHERE product = $1 AND kind = $2 AND input_hash = $3 "
-            "AND (status = 'pending' OR status = 'running' AND created_at > now() - $4::interval) "
-            "ORDER BY created_at DESC LIMIT 1", key.product, kind, question, STUCK)
-        if still_open and still_open["status"] == "running":
+            "SELECT id, reserved_usd, "
+            "status = 'running' AND created_at > now() - $4::interval AS busy, "
+            "treg_call_id IS NULL AND created_at > now() - $5::interval AS lost "
+            "FROM lookups WHERE product = $1 AND kind = $2 AND input_hash = $3 "
+            "AND (status = 'pending' OR status = 'running' AND created_at > now() - $5::interval) "
+            "ORDER BY created_at DESC LIMIT 1 FOR UPDATE",
+            key.product, kind, question, STUCK, RESEND)
+        if still_open and still_open["busy"]:
             raise ApiError("request_in_progress", "The same lookup is still running")
 
-        await hold_reports(conn)
         # An answer that arrived flagged is a wrong one bought again. It is given back
         # with its flag, or every new request would pay for it once more.
         kept = await conn.fetchrow(
@@ -172,6 +182,14 @@ async def start(
             await write_audit(conn, **audit, target_id=str(row["id"]), outcome="ok")
             return _view(row), False
 
+        # Treg never told us its call id, so the only way to the answer is the same request
+        # with the same reference: a replay is free, and a first arrival uses the money that
+        # is still held. The row is locked, so its answer cannot be stored in between.
+        resend = bool(still_open and still_open["lost"] and treg.configured()
+                      and still_open["id"] not in _resending)
+        if resend:
+            _resending.add(still_open["id"])
+
         if not still_open:
             await spend.check(conn, key.product, max_cost)
             if not treg.configured():
@@ -189,13 +207,21 @@ async def start(
                 "UPDATE lookups SET audit_id = $2 WHERE id = $1", lookup_id, audit_id)
 
     if still_open:
-        return await get(key, str(still_open["id"])), False
+        lookup_id, max_cost = still_open["id"], still_open["reserved_usd"]
+        if not resend:
+            return await get(key, str(lookup_id)), False
 
     async def run() -> dict[str, Any]:
-        answer = await treg.call(
-            KINDS[kind].agent, {KINDS[kind].fields[k]: v for k, v in asked.items()},
-            max_cost, str(lookup_id), key.product)
-        return await _record(lookup_id, answer)
+        try:
+            answer = await treg.call(
+                KINDS[kind].agent, {KINDS[kind].fields[k]: v for k, v in asked.items()},
+                max_cost, str(lookup_id), key.product)
+            if resend and answer.problem not in (None, "provider_error"):
+                # Only the repeat was refused. That says nothing about the first request.
+                answer = treg.Answer("pending")
+            return await _record(lookup_id, answer)
+        finally:
+            _resending.discard(lookup_id)
 
     # Money may be on its way, so a caller that hangs up must not stop this.
     task = asyncio.create_task(run())
@@ -253,11 +279,13 @@ async def get(key: Key, lookup_id: str) -> dict[str, Any]:
     except ValueError:
         wanted = None
     row = wanted and await (await get_pool()).fetchrow(
-        "SELECT * FROM lookups WHERE id = $1 AND product = $2", wanted, key.product)
+        "SELECT *, created_at < now() - $3::interval AS overdue "
+        "FROM lookups WHERE id = $1 AND product = $2", wanted, key.product, OVERDUE)
     if not row:
         raise ApiError("not_found", "There is no such lookup")
     if row["status"] == "pending" and row["treg_call_id"] and treg.configured():
-        return await _record(row["id"], await treg.collect(row["treg_call_id"]))
+        return await _record(
+            row["id"], await treg.collect(row["treg_call_id"], row["overdue"]))
     return _view(row)
 
 
@@ -266,11 +294,12 @@ async def collect_pending() -> None:
     if not treg.configured():
         return
     rows = await (await get_pool()).fetch(
-        "SELECT id, treg_call_id FROM lookups WHERE status = 'pending' "
+        "SELECT id, treg_call_id, created_at < now() - $2::interval AS overdue "
+        "FROM lookups WHERE status = 'pending' "
         "AND treg_call_id IS NOT NULL AND created_at > now() - $1::interval "
-        "ORDER BY random() LIMIT 200", KEEP)
+        "ORDER BY random() LIMIT 200", KEEP, OVERDUE)
     for row in rows:
-        await _record(row["id"], await treg.collect(row["treg_call_id"]))
+        await _record(row["id"], await treg.collect(row["treg_call_id"], row["overdue"]))
 
 
 async def clear_old_answers() -> int:

@@ -99,7 +99,7 @@ async def call(
     """One paid call. ``reference`` makes a repeat of it free."""
     headers = {
         "Idempotency-Key": reference,
-        "X-Treg-Route-Max-Cost": format(max_cost, "f"),
+        "X-Treg-Route-Max-Cost": format(max_cost.normalize(), "f"),
         "X-Treg-Meta": f"customer={product}, feature=data-layer",
     }
     try:
@@ -137,8 +137,13 @@ def _output(answer: dict[str, Any]) -> dict[str, Any]:
     return output if isinstance(output, dict) else {}
 
 
-async def collect(call_id: str) -> Answer:
-    """The answer to a call that was still running. Free."""
+async def collect(call_id: str, overdue: bool = False) -> Answer:
+    """The answer to a call that was still running. Free.
+
+    Treg stores a result for a successful call only, and does not bill a failed one.
+    Its docs name no status for "failed", so a call counts as failed once it is
+    ``overdue``, has no result and was charged exactly 0. Any other charge stays held.
+    """
     try:
         async with _client() as client:
             result = await client.get(f"/calls/{quote(call_id, safe='')}/result")
@@ -150,6 +155,8 @@ async def collect(call_id: str) -> Answer:
     charged = _usd(facts.get("charged_micro")) if record.is_success else None
     if (result.status_code != 200 or charged is None or info.get("outcome") == "pending"
             or not isinstance(answer.get("output"), dict)):
+        if overdue and charged == 0 and result.status_code in (404, 409, 410, 422):
+            return Answer("failed", problem="provider_error", charged_usd=charged, call_id=call_id)
         return Answer("pending", call_id=call_id)
     return Answer("done", _output(answer), charged_usd=charged, call_id=call_id,
                   source=info.get("served_by"))
