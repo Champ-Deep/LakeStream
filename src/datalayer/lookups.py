@@ -17,6 +17,7 @@ from src.datalayer import spend, treg
 from src.datalayer.cache import clean, key_hash
 from src.datalayer.db import get_pool, write_audit
 from src.datalayer.errors import ApiError
+from src.datalayer.health import address_uid
 from src.datalayer.keys import Key
 from src.datalayer.service import stamp
 
@@ -90,14 +91,13 @@ def _tidy(kind_name: str, given: dict[str, str]) -> dict[str, str]:
 
 
 def _view(row: Any) -> dict[str, Any]:
-    kind = KINDS[row["kind"]]
-    output = row["output"]
     return {
         "id": str(row["id"]),
         "kind": row["kind"],
         "status": "pending" if row["status"] == "running" else row["status"],
-        "found": output is not None and any(output.get(f) is not None for f in kind.hit),
-        "output": output,
+        "found": row["found"],
+        "output": row["output"],
+        "flagged": row["flagged"],
         "problem": row["problem"],
         "source": row["source"],
         "from_cache": row["from_cache"],
@@ -141,16 +141,18 @@ async def start(
             return _view(before), True
 
         kept = await conn.fetchrow(
-            "SELECT output, source, fetched_at FROM lookups WHERE kind = $1 AND input_hash = $2 "
-            "AND output IS NOT NULL AND fetched_at > now() - $3::interval "
+            "SELECT output, source, fetched_at, address_uid FROM lookups WHERE kind = $1 "
+            "AND input_hash = $2 AND output IS NOT NULL AND NOT from_cache AND flagged IS NULL "
+            "AND fetched_at > now() - $3::interval "
             "ORDER BY fetched_at DESC LIMIT 1", kind, question, KEEP)
         if kept:
             row = await conn.fetchrow(
                 "INSERT INTO lookups (product, key_id, idempotency_key, body_hash, kind, "
                 "input_hash, status, output, source, from_cache, reserved_usd, charged_usd, "
-                "fetched_at) VALUES ($1, $2, $3, $4, $5, $6, 'done', $7, $8, true, 0, 0, $9) "
+                "fetched_at, found, address_uid) "
+                "VALUES ($1, $2, $3, $4, $5, $6, 'done', $7, $8, true, 0, 0, $9, true, $10) "
                 "RETURNING *", key.product, key.id, idempotency_key, body_hash, kind, question,
-                kept["output"], kept["source"], kept["fetched_at"])
+                kept["output"], kept["source"], kept["fetched_at"], kept["address_uid"])
             await write_audit(conn, **audit, target_id=str(row["id"]), outcome="ok")
             return _view(row), False
 
@@ -159,8 +161,10 @@ async def start(
             raise ApiError("unavailable", "Paid lookups are not set up on this server")
         lookup_id = await conn.fetchval(
             "INSERT INTO lookups (product, key_id, idempotency_key, body_hash, kind, input_hash, "
-            "status, reserved_usd) VALUES ($1, $2, $3, $4, $5, $6, 'running', $7) RETURNING id",
-            key.product, key.id, idempotency_key, body_hash, kind, question, max_cost)
+            "status, reserved_usd, address_uid) "
+            "VALUES ($1, $2, $3, $4, $5, $6, 'running', $7, $8) RETURNING id",
+            key.product, key.id, idempotency_key, body_hash, kind, question, max_cost,
+            address_uid(tidy["email"]) if kind == "email_check" else None)
         # The call happens outside the database, so its audit row starts as pending.
         audit_id = await write_audit(conn, **audit, target_id=str(lookup_id), outcome="pending")
         await conn.execute(
@@ -193,15 +197,24 @@ async def _record(lookup_id: UUID, answer: treg.Answer) -> dict[str, Any]:
         kind = KINDS[row["kind"]]
         output = {f: clean(answer.output.get(f)) for f in kind.output}
         found = any(output[f] is not None for f in kind.hit)
+        # The address this answer vouches for, so a bounce can find it.
+        address = row["address_uid"]
+        if row["kind"] == "person_email" and isinstance(output["email"], str):
+            address = address_uid(output["email"])
         if answer.charged_usd > row["reserved_usd"]:
             log.warning("lookup_cost_over_reservation", lookup=str(lookup_id),
                         reserved=str(row["reserved_usd"]), charged=str(answer.charged_usd))
         row = await conn.fetchrow(
             "UPDATE lookups SET status = $2, problem = $3, output = $4, source = $5, "
-            "charged_usd = $6, treg_call_id = coalesce($7, treg_call_id), fetched_at = now() "
-            "WHERE id = $1 RETURNING *", lookup_id, answer.status, answer.problem,
+            "charged_usd = $6, treg_call_id = coalesce($7, treg_call_id), fetched_at = now(), "
+            "found = $8, address_uid = $9, "
+            # An address that was reported before is flagged on arrival.
+            "flagged = r.problem, flagged_at = CASE WHEN r.problem IS NOT NULL THEN now() END "
+            "FROM (SELECT (SELECT problem FROM record_reports WHERE address_uid = $9 "
+            "ORDER BY created_at DESC LIMIT 1) AS problem) r "
+            "WHERE id = $1 RETURNING lookups.*", lookup_id, answer.status, answer.problem,
             output if found else None, answer.source or row["source"], answer.charged_usd,
-            answer.call_id)
+            answer.call_id, found, address)
         await conn.execute(
             "UPDATE audit SET outcome = $2, reason = $3, cost_usd = $4 "
             "WHERE id = $1 AND outcome = 'pending'", row["audit_id"],
@@ -227,6 +240,6 @@ async def get(key: Key, lookup_id: str) -> dict[str, Any]:
 async def clear_old_answers() -> int:
     """Take personal data out of answers older than 30 days. The spend row stays."""
     done = await (await get_pool()).execute(
-        "UPDATE lookups SET output = NULL WHERE output IS NOT NULL "
+        "UPDATE lookups SET output = NULL, address_uid = NULL WHERE output IS NOT NULL "
         "AND fetched_at < now() - $1::interval", KEEP)
     return int(done.split()[-1])

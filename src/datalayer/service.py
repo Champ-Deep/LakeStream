@@ -15,6 +15,7 @@ from src.datalayer import spend
 from src.datalayer.cache import cached
 from src.datalayer.db import get_pool
 from src.datalayer.errors import ApiError
+from src.datalayer.health import count_call
 from src.models.scraping import ScrapingTier
 from src.utils.egress import ResolveError, UnsafeURLError, ensure_safe_url
 
@@ -80,6 +81,18 @@ async def _read_page(url: str) -> dict[str, Any]:
     return seen | {"title": title or None, "text": text, "problem": None}
 
 
+# Not the source's fault, so they do not count for its health.
+_NOT_COUNTED = ("not_found", "unreachable")
+
+
+async def _read_and_count(url: str) -> dict[str, Any]:
+    page = await _read_page(url)
+    if page["problem"] not in _NOT_COUNTED:
+        # After a timeout the source is not known. The browser is the last and slow step.
+        await count_call("page", page["source"] or "browser", page["problem"] is None)
+    return page
+
+
 async def fetch_page(url: str, max_chars: int, fresh: bool) -> dict[str, Any]:
     url = normalise_url(url)
     try:
@@ -91,7 +104,7 @@ async def fetch_page(url: str, max_chars: int, fresh: bool) -> dict[str, Any]:
         raise ApiError("invalid_request", "url: this address is not on the public web",
                        "url") from e
     page, fetched_at, from_cache = await cached(
-        "page", url, lambda: _read_page(url), lambda p: p["problem"] is None, fresh)
+        "page", url, lambda: _read_and_count(url), lambda p: p["problem"] is None, fresh)
     text = page["text"]
     return {
         "url": url,
@@ -116,10 +129,12 @@ async def _run_search(query: str, limit: int, language: str | None) -> dict[str,
         found = await client.search(query, limit=limit, language=language)
     except (httpx.HTTPError, ValueError, KeyError) as e:
         log.warning("data_layer_search_failed", error=type(e).__name__)
+        await count_call("search", "search_server", False)
         raise ApiError("unavailable", "The search service cannot be reached right now",
                        retry_after=30) from e
     finally:
         await client.close()
+    await count_call("search", "search_server", bool(found.results))
     return {"results": [
         {"url": r.url, "title": r.title, "snippet": r.snippet, "published": r.published_date}
         for r in found.results[:limit]
