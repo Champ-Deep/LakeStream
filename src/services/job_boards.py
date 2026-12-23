@@ -38,6 +38,7 @@ import httpx
 import structlog
 
 from src.models.scraped_data import DataType
+from src.utils.egress import guard_proxy_url
 
 log = structlog.get_logger()
 
@@ -333,7 +334,9 @@ async def discover_board(
         f"https://{host}/about/careers",
     ]
 
-    async with httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=True) as client:
+    async with httpx.AsyncClient(
+        timeout=_TIMEOUT, follow_redirects=True, proxy=guard_proxy_url(),
+    ) as client:
         for url in [c for c in candidates if c]:
             try:
                 resp = await client.get(url, headers={"User-Agent": _USER_AGENT})

@@ -7,11 +7,14 @@ made-up names, so nothing here leaves the machine.
 
 from __future__ import annotations
 
+import ast
+import asyncio
 import json
 import os
 import socket
 import ssl
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,7 +27,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from src.scraping.fetcher.lake_lightpanda_fetcher import LakeLightPandaFetcher
-from src.services import ssl_intel
+from src.services import job_boards, ssl_intel
 from src.utils import egress
 
 SECRET = "INTERNAL SECRET PAGE " * 20
@@ -67,6 +70,13 @@ class _Site(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802
         self.server.hits.append(self.path)
+        if self.path == "/slow":
+            self.send_response(200)
+            self.end_headers()
+            for _ in range(10):
+                self.wfile.write(b"x" * 1000)
+                time.sleep(0.1)
+            return None
         if self.path == "/to-inside":
             return self._send(302, "", location=self.inside)
         if self.path == "/to-inside-name":
@@ -87,8 +97,16 @@ class _Site(BaseHTTPRequestHandler):
         pass
 
 
-def _serve(address, secret):
-    server = ThreadingHTTPServer((address, 0), _Site)
+class _Server(ThreadingHTTPServer):
+    connections = 0
+
+    def get_request(self):
+        self.connections += 1
+        return super().get_request()
+
+
+def _serve(address, secret, port=0):
+    server = _Server((address, port), _Site)
     server.hits, server.secret = [], secret
     threading.Thread(target=server.serve_forever, daemon=True).start()
     return server
@@ -173,6 +191,135 @@ async def test_adapter_answers_422_for_an_inside_address():
         adapter_app.app.dependency_overrides.clear()
     assert resp.status_code == 422
     assert "non-public" in resp.json()["detail"]
+
+
+async def test_guard_connects_to_the_address_it_checked(network, monkeypatch):
+    """The name turns private right after the guard's own lookup."""
+    base, _ = network
+    port = int(base.rsplit(":", 1)[1])
+    trap = _serve("127.0.0.1", True, port)
+    answers = iter(["127.0.0.2"])
+    real = socket.getaddrinfo
+    monkeypatch.setattr(egress.socket, "getaddrinfo", lambda host, *a, **k: real(
+        next(answers, "127.0.0.1") if host == "public.test" else host, *a, **k))
+    try:
+        async with httpx.AsyncClient(proxy=egress.guard_proxy_url()) as client:
+            assert "public page" in (await client.get(base + "/page")).text
+    finally:
+        trap.shutdown()
+    assert trap.connections == 0
+
+
+async def test_a_long_download_is_not_cut(network, monkeypatch):
+    monkeypatch.setattr(egress, "IDLE_TIMEOUT", 0.4)
+    async with httpx.AsyncClient(proxy=egress.guard_proxy_url()) as client:
+        resp = await client.get(network[0] + "/slow")  # 10 parts, 0.1 s apart
+    assert len(resp.content) == 10_000
+
+
+async def test_a_dead_address_does_not_hold_up_a_live_one(monkeypatch):
+    async def connect(addr, port):
+        if addr == "8.8.8.8":
+            await asyncio.sleep(60)
+        return addr, None
+
+    monkeypatch.setattr(egress, "resolve_public", lambda host: ["8.8.8.8", "1.1.1.1"])
+    monkeypatch.setattr(egress.asyncio, "open_connection", connect)
+    async with asyncio.timeout(3):
+        assert (await egress._dial("two.test", 80))[0] == "1.1.1.1"
+
+
+async def test_slow_names_do_not_hold_up_other_fetches(network, monkeypatch):
+    resolve = egress.socket.getaddrinfo
+    monkeypatch.setattr(egress.socket, "getaddrinfo", lambda host, *a, **k: (
+        time.sleep(3) if host.startswith("slow") else None) or resolve(
+            "public.test" if host.startswith("slow") else host, *a, **k))
+    slow = [asyncio.create_task(egress.ensure_safe_url(f"http://slow{i}.test/")) for i in range(24)]
+    await asyncio.sleep(0.1)
+    started = time.monotonic()
+    async with httpx.AsyncClient(proxy=egress.guard_proxy_url()) as client:
+        assert (await client.get(network[0] + "/page")).status_code == 200
+    assert time.monotonic() - started < 1.5
+    await asyncio.gather(*slow)
+
+
+async def test_a_dead_http_site_is_an_error_not_an_answer(network):
+    async with httpx.AsyncClient(proxy=egress.guard_proxy_url()) as client:
+        with pytest.raises(httpx.TransportError):
+            await client.get("http://public.test:9/")
+
+
+def test_a_site_cannot_keep_the_connection_for_the_next_host(network):
+    """curl would send its next request, for another host, down a kept connection."""
+    base, _ = network
+    host, port = egress.guard_proxy_url()[7:].split(":")
+    with socket.create_connection((host, int(port)), timeout=5) as sock:
+        sock.sendall(f"GET {base}/keep HTTP/1.1\r\nHost: public.test\r\n\r\n".encode())
+        head = sock.recv(65536).split(b"\r\n\r\n")[0].lower()
+    assert head.count(b"connection:") == 1 and b"connection: close" in head
+
+
+async def test_job_board_search_never_reaches_the_inside(network):
+    _, inside = network
+    for host in (f"127.0.0.1:{inside.server_port}", f"inside.test:{inside.server_port}"):
+        assert await job_boards.discover_board(host) is None
+    assert inside.connections == 0
+
+
+# Clients that open a fixed or operator-chosen address, never one from a page
+# or a caller. Anything else has to pass ``proxy``.
+OWN_ADDRESS = {
+    "src/mcp_server.py": 2,  # LakeStream's own API
+    "src/cli/client.py": 2,
+    "src/cli/commands/auth.py": 1,
+    "src/services/lakecurrent.py": 1,  # our search service
+    "src/scraping/fetcher/lake_go_http_fetcher.py": 1,  # our Go sidecar
+    "src/services/job_boards.py": 1,  # the job boards' public APIs
+    # Webhooks a user sets up, which may be internal on purpose:
+    "src/services/webhook_export.py": 1,
+    "src/services/change_monitor.py": 1,
+    "src/services/signals/notifications.py": 4,
+    "src/api/routes/webhook.py": 1,
+    "src/api/routes/exports.py": 1,
+}
+
+
+def test_every_outbound_client_goes_through_the_guard():
+    """A new client, or one that lost its proxy, fails here."""
+    root = Path(egress.__file__).parents[2]
+    found = {}
+    for path in (root / "src").rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not isinstance(node, ast.Call):
+                continue
+            name = ast.unparse(node.func)
+            opens = name in ("httpx.AsyncClient", "httpx.Client", "httpx.get", "httpx.post",
+                             "httpx.request", "httpx.stream", "InvisiblePlaywright",
+                             "socket.create_connection", "asyncio.open_connection",
+                             "urllib.request.urlopen", "requests.get", "requests.post",
+                             ) or name.endswith((".launch", ".launch_persistent_context"))
+            if opens and not any(k.arg == "proxy" for k in node.keywords):
+                key = path.relative_to(root).as_posix()
+                found[key] = found.get(key, 0) + 1
+    found.pop("src/utils/egress.py")
+    assert found == OWN_ADDRESS
+
+
+async def test_stealth_rescue_is_given_the_guard(monkeypatch):
+    from types import SimpleNamespace
+
+    from src.scraping.fetcher import stealth_fallback
+
+    seen = {}
+
+    async def engine(url, **kwargs):
+        seen.update(kwargs)
+        raise RuntimeError("stop here")
+
+    monkeypatch.setitem(stealth_fallback.ENGINES, "scrapling", engine)
+    settings = SimpleNamespace(playwright_stealth_engines="scrapling")
+    await stealth_fallback.rescue("http://8.8.8.8/", settings)
+    assert seen["proxy"] == egress.guard_browser_proxy()
 
 
 def _tls_site(ip, tmp_path):

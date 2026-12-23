@@ -17,7 +17,8 @@ So there are two parts:
 
 Limits: a request sent through a paid or self-hosted proxy leaves from that
 proxy, so only the first URL is checked here. The guard connects directly and
-does not use HTTP_PROXY.
+does not use HTTP_PROXY. The plain HTTP tier uses curl, which skips the guard
+for any host listed in NO_PROXY, so leave that unset on a scraping server.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ import contextlib
 import ipaddress
 import socket
 import threading
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from urllib.parse import urlsplit
 
 import structlog
@@ -34,14 +37,21 @@ import structlog
 log = structlog.get_logger()
 
 CONNECT_TIMEOUT = 15.0
+RESOLVE_TIMEOUT = 10.0
+NEXT_ADDRESS_DELAY = 0.3  # start on the next address when one has not answered yet
 HEADER_TIMEOUT = 30.0
-IDLE_TIMEOUT = 120.0
+IDLE_TIMEOUT = 300.0  # no bytes in either direction
 MAX_HEADER_BYTES = 64 * 1024
 
 _V6_PUBLIC = ipaddress.ip_network("2000::/3")
 # Tunnels that carry an IPv4 address inside, and documentation ranges that
 # Python 3.12 does not know about.
 _V6_REFUSED = tuple(ipaddress.ip_network(n) for n in ("2002::/16", "2001::/32", "3fff::/20"))
+_REFUSED = frozenset({"168.63.129.16"})  # Azure's host service, on a public address
+
+# Name lookups block a thread. Their own pool keeps a few slow names from
+# holding up every other fetch.
+_dns = ThreadPoolExecutor(max_workers=64, thread_name_prefix="egress-dns")
 
 
 class UnsafeURLError(ValueError):
@@ -63,7 +73,7 @@ def is_public_ip(value: str) -> bool:
             return is_public_ip(str(ip.ipv4_mapped))
         if ip not in _V6_PUBLIC or any(ip in net for net in _V6_REFUSED):
             return False
-    return ip.is_global and not ip.is_multicast and not ip.is_reserved
+    return str(ip) not in _REFUSED and ip.is_global and not ip.is_multicast and not ip.is_reserved
 
 
 def _check_addresses(host: str, infos: list) -> list[str]:
@@ -106,7 +116,15 @@ def assert_safe_url(url: str) -> None:
 
 async def ensure_safe_url(url: str) -> None:
     """:func:`assert_safe_url` without blocking the event loop on DNS."""
-    await asyncio.to_thread(assert_safe_url, url)
+    await _in_dns_pool(assert_safe_url, url)
+
+
+async def _in_dns_pool[T](func: Callable[[str], T], value: str) -> T:
+    try:
+        return await asyncio.wait_for(
+            asyncio.get_running_loop().run_in_executor(_dns, func, value), RESOLVE_TIMEOUT)
+    except TimeoutError as e:
+        raise ResolveError(f"Looking up '{value}' took too long") from e
 
 
 def connect_public(host: str, port: int, timeout: float) -> socket.socket:
@@ -123,26 +141,89 @@ def connect_public(host: str, port: int, timeout: float) -> socket.socket:
 # --------------------------------------------------------------- guard proxy
 
 
-async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-    try:
-        while data := await asyncio.wait_for(reader.read(65536), IDLE_TIMEOUT):
-            writer.write(data)
-            await writer.drain()
-        if writer.can_write_eof():
-            writer.write_eof()
-    except (OSError, TimeoutError):
-        writer.close()
+class _Relay:
+    """Copies bytes both ways and gives up only when both directions are quiet."""
+
+    def __init__(self) -> None:
+        self.last = asyncio.get_running_loop().time()
+
+    async def pipe(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        now = asyncio.get_running_loop().time
+        try:
+            while True:
+                wait = self.last + IDLE_TIMEOUT - now()
+                try:
+                    data = await asyncio.wait_for(reader.read(65536), max(wait, 0.01))
+                except TimeoutError:
+                    if now() - self.last < IDLE_TIMEOUT:
+                        continue  # the other direction was busy
+                    writer.close()
+                    return
+                self.last = now()
+                if not data:
+                    break
+                writer.write(data)
+                await writer.drain()
+                self.last = now()
+            if writer.can_write_eof():
+                writer.write_eof()
+        except OSError:
+            writer.close()
 
 
 async def _dial(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
-    addrs = await asyncio.to_thread(resolve_public, host)
-    error: Exception = OSError("no address")
-    for addr in addrs:
-        try:
-            return await asyncio.wait_for(asyncio.open_connection(addr, port), CONNECT_TIMEOUT)
-        except (OSError, TimeoutError) as e:
-            error = e
+    """Connect to the first checked address that answers, starting them one by one."""
+    waiting = await _in_dns_pool(resolve_public, host)
+    trying: set[asyncio.Task] = set()
+    error: BaseException = OSError("no address")
+    try:
+        async with asyncio.timeout(CONNECT_TIMEOUT):
+            while waiting or trying:
+                if waiting:
+                    trying.add(asyncio.create_task(asyncio.open_connection(waiting.pop(0), port)))
+                done, trying = await asyncio.wait(
+                    trying, timeout=NEXT_ADDRESS_DELAY if waiting else None,
+                    return_when=asyncio.FIRST_COMPLETED)
+                won = [t for t in done if t.exception() is None]
+                for extra in won[1:]:
+                    extra.result()[1].close()
+                if won:
+                    return won[0].result()
+                for task in done:
+                    error = task.exception() or error
+    finally:
+        for task in trying:
+            task.add_done_callback(_close_late)
+            task.cancel()
     raise error
+
+
+def _close_late(task: asyncio.Task) -> None:
+    """Close a connection that opened just as it was cancelled."""
+    if not task.cancelled() and task.exception() is None:
+        task.result()[1].close()
+
+
+_HOP_HEADERS = (b"proxy-", b"connection:", b"keep-alive:")
+
+
+async def _response_head(reader: asyncio.StreamReader) -> bytes:
+    """The site's answer up to its body, telling the client not to reuse the connection.
+
+    A client that kept it open could send its next request, for another host,
+    to this site.
+    """
+    out = b""
+    while True:
+        head = await reader.readuntil(b"\r\n\r\n")
+        first, *headers = head[:-4].split(b"\r\n")
+        if first.partition(b" ")[2].startswith(b"1"):
+            out += head  # an interim answer such as 103; the real one follows
+            if len(out) > MAX_HEADER_BYTES:
+                raise OSError("too many interim answers")
+            continue
+        kept = [h for h in headers if not h.lower().startswith(_HOP_HEADERS)]
+        return out + b"\r\n".join([first, *kept, b"Connection: close"]) + b"\r\n\r\n"
 
 
 def _target(method: str, target: str) -> tuple[str, int, str]:
@@ -177,27 +258,40 @@ async def _handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) ->
         try:
             up_reader, upstream = await _dial(host, port)
         except ResolveError:
-            await answer("502 Bad Gateway")
+            if method == "CONNECT":
+                await answer("502 Bad Gateway")
             return
         except UnsafeURLError as e:
             log.warning("egress_refused", host=host, port=port, reason=str(e))
             await answer("403 Forbidden")
             return
         except (OSError, TimeoutError):
-            await answer("502 Bad Gateway")
+            # Plain http: hang up, so the caller sees a failed connection and not
+            # an answer that looks like it came from the site.
+            if method == "CONNECT":
+                await answer("502 Bad Gateway")
             return
 
+        relay = _Relay()
         if method == "CONNECT":
             writer.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
         else:
             # One request per connection: a second one could name another host.
-            kept = [h for h in headers
-                    if not h.lower().startswith((b"proxy-", b"connection:", b"keep-alive:"))]
+            kept = [h for h in headers if not h.lower().startswith(_HOP_HEADERS)]
             upstream.write(b"\r\n".join(
                 [f"{method} {path} HTTP/1.1".encode("latin-1"), *kept, b"Connection: close"]
             ) + b"\r\n\r\n")
-        await asyncio.gather(_pipe(reader, upstream), _pipe(up_reader, writer))
-    except (OSError, TimeoutError, asyncio.IncompleteReadError):
+            sending = asyncio.create_task(relay.pipe(reader, upstream))
+            try:
+                async with asyncio.timeout(IDLE_TIMEOUT):
+                    writer.write(await _response_head(up_reader))
+            except BaseException:
+                sending.cancel()
+                raise
+            await asyncio.gather(sending, relay.pipe(up_reader, writer))
+            return
+        await asyncio.gather(relay.pipe(reader, upstream), relay.pipe(up_reader, writer))
+    except (OSError, TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
         pass  # the client or the site went away
     finally:
         for w in (upstream, writer):

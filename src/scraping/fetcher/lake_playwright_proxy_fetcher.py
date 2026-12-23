@@ -113,6 +113,8 @@ class LakePlaywrightProxyFetcher(BaseFetcher):
                 async with async_playwright() as p:
                     browser = await p.chromium.launch(
                         headless=settings.playwright_headless,
+                        # Used when this attempt has no provider proxy of its own.
+                        proxy=guard_browser_proxy(),
                     )
                     context = None
                     page = None
@@ -121,8 +123,8 @@ class LakePlaywrightProxyFetcher(BaseFetcher):
                         context_options: dict[str, Any] = {}
                         if storage_state:
                             context_options["storage_state"] = storage_state
-                        # The last attempt has no provider proxy and leaves from this host.
-                        context_options["proxy"] = proxy_config or guard_browser_proxy()
+                        if proxy_config:
+                            context_options["proxy"] = proxy_config
 
                         # Apply region headers to context
                         if region_headers:
