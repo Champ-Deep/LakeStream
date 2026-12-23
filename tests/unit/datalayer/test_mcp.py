@@ -7,9 +7,10 @@ import json
 import pytest
 
 from src.datalayer import keys, mcp
-from tests.unit.datalayer.test_api import SPEC, engine, fits, refused, site  # noqa: F401
-from tests.unit.datalayer.test_health import BOUNCED
-from tests.unit.datalayer.test_lookups import ASK, cap, fake  # noqa: F401
+
+from .test_api import SPEC, engine, fits, refused, site  # noqa: F401
+from .test_health import BOUNCED
+from .test_lookups import ASK, cap, fake  # noqa: F401
 
 # The version we follow, and the one before it that clients still use.
 VERSIONS = ("2026-07-28", "2025-11-25")
