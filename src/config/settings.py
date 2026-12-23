@@ -101,6 +101,12 @@ class Settings(BaseSettings):
     # Empty means the adapter service refuses every request.
     adapter_api_token: str = ""
 
+    # Shared data layer (src/datalayer, /api/v1 of the adapter service). It has
+    # its own Postgres database. Empty means every /api/v1 route answers 503.
+    data_layer_database_url: str = ""
+    data_layer_rate_limit: int = 120  # requests a minute for each key
+    data_layer_max_fetches: int = 5  # pages fetched at the same time
+
     # OpenRouter LLM extraction (AI-powered structured extraction)
     openrouter_api_key: str = ""  # Empty = AI extraction disabled
     llm_extraction_model: str = "anthropic/claude-haiku-4.5"

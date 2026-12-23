@@ -1,4 +1,5 @@
-# ChampSet adapter image (src/adapter/app.py). Stateless: no Postgres, no Redis.
+# ChampSet adapter and data layer image (src/adapter/app.py). The adapter routes are
+# stateless; /api/v1 needs DATA_LAYER_DATABASE_URL (docker-compose.datalayer.yml).
 # Built and run by Cloudflare Containers through wrangler.jsonc at the repo root.
 FROM python:3.12-slim-bookworm
 
@@ -19,6 +20,7 @@ RUN pip install --no-cache-dir --upgrade pip \
     && scrapling install
 
 COPY src/ ./src/
+COPY openapi.yaml ./
 COPY entrypoint.sh ./
 RUN chmod +x entrypoint.sh
 

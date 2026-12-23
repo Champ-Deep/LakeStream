@@ -66,11 +66,12 @@ class LakeCurrentClient:
             results.append(
                 SearchResult(
                     url=item["url"],
-                    title=item.get("title", ""),
-                    snippet=item.get("snippet", ""),
+                    title=item.get("title") or "",
+                    # A plain SearXNG server calls these content and publishedDate.
+                    snippet=item.get("snippet") or item.get("content") or "",
                     engine=item.get("engine"),
                     score=item.get("score"),
-                    published_date=item.get("published_date"),
+                    published_date=item.get("published_date") or item.get("publishedDate"),
                     domain=parsed.netloc.removeprefix("www."),
                 )
             )
