@@ -215,7 +215,7 @@ async def start(
         try:
             answer = await treg.call(
                 KINDS[kind].agent, {KINDS[kind].fields[k]: v for k, v in asked.items()},
-                max_cost, str(lookup_id), key.product)
+                max_cost, str(lookup_id), key.product, repeat=resend)
             if resend and answer.problem not in (None, "provider_error"):
                 # Only the repeat was refused. That says nothing about the first request.
                 answer = treg.Answer("pending")
