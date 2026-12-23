@@ -75,7 +75,9 @@ How the money is counted:
     no result and a charge of $0 it is settled as failed.
   - Treg never answered (a timeout): asking the same question again within 24 hours sends
     the same request with the same reference and uses the money already held. Reading it
-    or the hourly check cannot help, because the question itself is not stored.
+    or the hourly check cannot help, because the question itself is not stored. The 24
+    hours are our assumption: Treg does not say how long it knows a reference. If it
+    forgets one sooner, that lookup is paid twice and only the second charge is counted.
   - If it never settles, `spend show` lists it, and a person looks it up at Treg and runs
     `spend settle <id> <usd>`.
 - The same `Idempotency-Key` never pays twice. An answer bought in the last 30 days

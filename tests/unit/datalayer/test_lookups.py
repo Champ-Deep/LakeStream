@@ -170,9 +170,9 @@ async def test_a_repeat_gets_the_same_lookup_and_pays_once(pool, client, cap, fa
 async def test_a_double_click_pays_once(client, cap, fake, monkeypatch):
     call = treg.call
 
-    async def slow(*args):
+    async def slow(*args, **kwargs):
         await asyncio.sleep(0.2)
-        return await call(*args)
+        return await call(*args, **kwargs)
 
     monkeypatch.setattr(treg, "call", slow)
     got = await asyncio.gather(look(client), look(client))
@@ -183,9 +183,9 @@ async def test_a_double_click_pays_once(client, cap, fake, monkeypatch):
 async def test_a_caller_that_hangs_up_does_not_lose_the_answer(client, cap, fake, monkeypatch):
     call = treg.call
 
-    async def slow(*args):
+    async def slow(*args, **kwargs):
         await asyncio.sleep(0.3)
-        return await call(*args)
+        return await call(*args, **kwargs)
 
     monkeypatch.setattr(treg, "call", slow)
     with pytest.raises(TimeoutError):
@@ -348,7 +348,9 @@ async def test_a_refused_repeat_says_nothing_about_the_lost_request(client, cap,
     for answer in (
             httpx.ConnectError("down"), httpx.ReadTimeout("slow"),
             lambda _: httpx.Response(409, json={}),
-            lambda _: httpx.Response(422, json={}, headers={"x-treg-error": "1"})):
+            lambda _: httpx.Response(422, json={}, headers={"x-treg-error": "1"}),
+            # Pages from something between us and Treg.
+            *(lambda _, s=s: httpx.Response(s, text="<html>") for s in (400, 403, 404, 429))):
         fake.answer = answer
         assert (await look(client, "k2")).json()["status"] == "pending"
         assert (await left(client))["reserved_usd"] == 0.1

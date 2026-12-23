@@ -95,8 +95,9 @@ def _refusal(resp: httpx.Response, body: dict[str, Any]) -> str:
 
 async def call(
     agent: str, body: dict[str, Any], max_cost: Decimal, reference: str, product: str,
+    repeat: bool = False,
 ) -> Answer:
-    """One paid call. ``reference`` makes a repeat of it free."""
+    """One paid call. ``reference`` makes a ``repeat`` of it free."""
     headers = {
         "Idempotency-Key": reference,
         "X-Treg-Route-Max-Cost": format(max_cost.normalize(), "f"),
@@ -118,6 +119,8 @@ async def call(
 
     answer = _json(resp)
     info = _info(answer)
+    if repeat and not info and not _from_treg(resp):
+        return Answer("pending")  # somebody in between, who knows nothing of the first request
     call_id = resp.headers.get("x-treg-call-id")
     source = resp.headers.get("x-treg-served-by") or info.get("served_by")
     charged = _charge(resp, info)
