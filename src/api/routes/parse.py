@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from src.api.middleware.auth import get_current_user
 from src.config.settings import get_settings
 from src.scraping.parser.document_parser import MAX_DOC_BYTES, parse_document
+from src.utils.egress import UnsafeURLError, ensure_safe_url, guard_proxy_url
 
 router = APIRouter(prefix="/parse")
 logger = structlog.get_logger()
@@ -66,8 +67,13 @@ async def parse_bytes(request: Request, user: dict = Depends(get_current_user)):
         if not url:
             raise HTTPException(status_code=400, detail="'url' is required in JSON body")
         try:
-            async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
+            await ensure_safe_url(url)
+            async with httpx.AsyncClient(
+                timeout=30, follow_redirects=True, proxy=guard_proxy_url(),
+            ) as client:
                 resp = await client.get(url)
+        except UnsafeURLError as e:
+            raise HTTPException(status_code=422, detail=str(e))
         except httpx.HTTPError as e:
             raise HTTPException(status_code=502, detail=f"Fetch failed: {e}")
         if resp.status_code != 200:

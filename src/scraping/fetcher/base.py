@@ -22,17 +22,20 @@ escalation logic in ``BaseWorker``) and is left for a follow-up.
 from __future__ import annotations
 
 import abc
+import functools
 import json
 import re
 import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import redis.asyncio as redis
 import structlog
 
 from src.config.settings import get_settings
-from src.models.scraping import FetchOptions, FetchResult
+from src.models.scraping import FetchOptions, FetchResult, ScrapingTier
 from src.scraping.fetcher.captcha_detector import detect_captcha
+from src.utils.egress import ResolveError, UnsafeURLError, ensure_safe_url
 
 log = structlog.get_logger()
 
@@ -44,8 +47,37 @@ _SPA_MOUNT_RE = re.compile(
     r'<div[^>]+id=["\'](root|app|__next|__nuxt|svelte|main-app)["\'][^>]*>\s*</div>'
 )
 
+
+def _checked(fetch: Callable[..., Awaitable[FetchResult]]) -> Callable[..., Awaitable[FetchResult]]:
+    """Refuse a URL that points inside the network before any tier opens it."""
+
+    @functools.wraps(fetch)
+    async def checked(
+        self: BaseFetcher, url: str, options: FetchOptions | None = None,
+    ) -> FetchResult:
+        try:
+            await ensure_safe_url(url)
+        except ResolveError:
+            pass  # not a safety refusal: the tier reports the dead name its own way
+        except UnsafeURLError as exc:
+            log.warning("fetch_refused", url=url, reason=str(exc))
+            return FetchResult(
+                url=url, status_code=0, html="", blocked=True,
+                tier_used=ScrapingTier.LIGHTPANDA, cost_usd=0.0, duration_ms=0,
+            )
+        return await fetch(self, url, options)
+
+    return checked
+
+
 class BaseFetcher(abc.ABC):
     """Common interface and shared helpers for all scraping-tier fetchers."""
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        """Give every tier's ``fetch`` the address check, so a new tier cannot skip it."""
+        super().__init_subclass__(**kwargs)
+        if "fetch" in cls.__dict__:
+            cls.fetch = _checked(cls.fetch)  # type: ignore[method-assign]
 
     def __init__(self) -> None:
         self._redis_client: redis.Redis | None = None

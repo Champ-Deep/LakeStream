@@ -20,6 +20,7 @@ import structlog
 from playwright.async_api import BrowserContext, Page
 
 from src.config.settings import get_settings
+from src.utils.egress import ensure_safe_url
 
 log = structlog.get_logger()
 
@@ -231,6 +232,7 @@ class AuthenticatedSessionManager:
         settings = get_settings()
         timeout = timeout or settings.playwright_timeout_ms
 
+        await ensure_safe_url(url)
         response = await page.goto(url, timeout=timeout)
         status = response.status if response else 0
 

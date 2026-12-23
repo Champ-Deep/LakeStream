@@ -9,12 +9,13 @@ fetch and is a domain-level fact (cached, not re-checked per page).
 from __future__ import annotations
 
 import asyncio
-import socket
 import ssl
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 import structlog
+
+from src.utils.egress import connect_public
 
 log = structlog.get_logger()
 
@@ -55,7 +56,7 @@ def _inspect_sync(domain: str, port: int = 443) -> SslIntel:
     context = ssl.create_default_context()
 
     try:
-        with socket.create_connection((domain, port), timeout=_TIMEOUT) as sock:
+        with connect_public(domain, port, timeout=_TIMEOUT) as sock:
             protocol_name = None
             with context.wrap_socket(sock, server_hostname=domain) as tls:
                 cert = tls.getpeercert()
@@ -91,7 +92,7 @@ def _inspect_unverified(domain: str, port: int, intel: SslIntel) -> SslIntel:
     """
     context = ssl._create_unverified_context()
     try:
-        with socket.create_connection((domain, port), timeout=_TIMEOUT) as sock:
+        with connect_public(domain, port, timeout=_TIMEOUT) as sock:
             with context.wrap_socket(sock, server_hostname=domain) as tls:
                 der = tls.getpeercert(binary_form=True)
                 intel.protocol = tls.version()

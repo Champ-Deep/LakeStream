@@ -18,6 +18,7 @@ from src.services.proxy_health import (
     ProxyHealthTracker,
     get_region_headers,
 )
+from src.utils.egress import guard_browser_proxy
 
 log = structlog.get_logger()
 
@@ -120,8 +121,8 @@ class LakePlaywrightProxyFetcher(BaseFetcher):
                         context_options: dict[str, Any] = {}
                         if storage_state:
                             context_options["storage_state"] = storage_state
-                        if proxy_config:
-                            context_options["proxy"] = proxy_config
+                        # The last attempt has no provider proxy and leaves from this host.
+                        context_options["proxy"] = proxy_config or guard_browser_proxy()
 
                         # Apply region headers to context
                         if region_headers:

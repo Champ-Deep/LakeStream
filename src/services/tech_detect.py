@@ -13,15 +13,20 @@ event loop.
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import multiprocessing
-import socket
 import time
 from concurrent.futures import ProcessPoolExecutor
 from urllib.parse import urlparse
 
 import httpx
 import structlog
+
+from src.utils.egress import (
+    ResolveError,
+    UnsafeURLError,
+    assert_safe_url,
+    guard_proxy_url,
+)
 
 log = structlog.get_logger()
 
@@ -47,14 +52,6 @@ STATUS_OK = "ok"
 STATUS_BLOCKED = "blocked"
 STATUS_SKIPPED = "skipped"
 STATUS_FAILED = "failed"
-
-
-class UnsafeURLError(ValueError):
-    """Raised when a URL resolves somewhere we refuse to fetch."""
-
-
-class ResolveError(UnsafeURLError):
-    """Raised when a host cannot be resolved at all (not a safety refusal)."""
 
 
 def clean_host(raw: str) -> str:
@@ -95,46 +92,6 @@ def url_variants(raw: str) -> list[str]:
         f"http://{host}",
         f"http://www.{host}",
     ]
-
-
-def _ip_is_public(ip_str: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(ip_str)
-    except ValueError:
-        return False
-    return not (
-        ip.is_private
-        or ip.is_loopback
-        or ip.is_link_local
-        or ip.is_reserved
-        or ip.is_multicast
-        or ip.is_unspecified
-    )
-
-
-def assert_safe_url(url: str) -> None:
-    """Reject non-HTTP schemes and hosts that resolve to internal addresses.
-
-    Tech Detect is a new user-controlled server-side fetch surface, so without
-    this `http://169.254.169.254/` or `http://localhost:3001/` would be
-    reachable from inside the network.
-    """
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https"):
-        raise UnsafeURLError(f"Unsupported scheme: {parsed.scheme or 'none'}")
-    host = parsed.hostname
-    if not host:
-        raise UnsafeURLError("URL has no host")
-    try:
-        infos = socket.getaddrinfo(host, None)
-    except socket.gaierror as e:
-        raise ResolveError(f"Could not resolve host '{host}'") from e
-    addrs = {i[4][0] for i in infos}
-    if not addrs:
-        raise UnsafeURLError("Host did not resolve")
-    for addr in addrs:
-        if not _ip_is_public(addr):
-            raise UnsafeURLError(f"Host resolves to a non-public address ({addr})")
 
 
 async def _get_once(client: httpx.AsyncClient, url: str) -> httpx.Response:
@@ -196,8 +153,8 @@ async def fetch_page(url: str) -> dict:
     last_error = ""
     limits = httpx.Limits(max_connections=10)
 
-    async with httpx.AsyncClient(limits=limits, verify=True) as client, \
-               httpx.AsyncClient(limits=limits, verify=False) as insecure:
+    async with httpx.AsyncClient(limits=limits, verify=True, proxy=guard_proxy_url()) as client, \
+               httpx.AsyncClient(limits=limits, verify=False, proxy=guard_proxy_url()) as insecure:
         for candidate in candidates:
             for attempt_client in (client, insecure):
                 try:
