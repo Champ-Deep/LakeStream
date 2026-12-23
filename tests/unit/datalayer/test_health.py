@@ -8,8 +8,9 @@ import httpx
 import pytest
 
 from src.datalayer import health, keys, spend
-from tests.unit.datalayer.test_api import engine, fits, refused, site  # noqa: F401
-from tests.unit.datalayer.test_lookups import ASK, FOUND, cap, fake, look  # noqa: F401
+
+from .test_api import engine, fits, refused, site  # noqa: F401
+from .test_lookups import ASK, FOUND, cap, fake, look  # noqa: F401
 
 BOUNCED = health.address_uid(FOUND["email"])
 
