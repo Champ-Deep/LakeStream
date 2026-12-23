@@ -19,13 +19,13 @@ def key_hash(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def _clean(value: Any) -> Any:
+def clean(value: Any) -> Any:
     """Drop what Postgres and UTF-8 cannot hold: NUL and half of a surrogate pair."""
     if isinstance(value, str):
         return value.replace("\x00", "").encode("utf-8", "replace").decode()
     if isinstance(value, dict):
-        return {k: _clean(v) for k, v in value.items()}
-    return [_clean(v) for v in value] if isinstance(value, list) else value
+        return {k: clean(v) for k, v in value.items()}
+    return [clean(v) for v in value] if isinstance(value, list) else value
 
 
 async def cached(
@@ -47,7 +47,7 @@ async def cached(
             return row["value"], row["fetched_at"], True
 
     async def run() -> tuple[dict[str, Any], datetime]:
-        value, now = _clean(await make()), datetime.now(UTC)
+        value, now = clean(await make()), datetime.now(UTC)
         if worth_keeping(value):
             await pool.execute(
                 "INSERT INTO cache (kind, key_hash, value, fetched_at, expires_at) "

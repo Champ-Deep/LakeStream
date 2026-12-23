@@ -19,12 +19,14 @@ answer 503 and the rest works as before. ``/docs`` shows ``openapi.yaml``.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hmac
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
+import structlog
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import FileResponse, HTMLResponse
@@ -34,13 +36,28 @@ from src.api.routes.champset import FetchInput, RowsInput
 from src.config.settings import get_settings
 from src.datalayer.api import v1
 from src.datalayer.db import close_pool
+from src.datalayer.lookups import clear_old_answers
+
+log = structlog.get_logger()
 
 OPENAPI = Path(__file__).parents[2] / "openapi.yaml"
 
 
+async def _clear_old_answers() -> None:
+    """Every hour, take personal data out of paid answers older than 30 days."""
+    while get_settings().data_layer_database_url:
+        try:
+            await clear_old_answers()
+        except Exception as e:  # the database may be away; the next hour tries again
+            log.warning("data_layer_clear_failed", error=type(e).__name__)
+        await asyncio.sleep(3600)
+
+
 @contextlib.asynccontextmanager
 async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
+    cleaning = asyncio.create_task(_clear_old_answers())
     yield
+    cleaning.cancel()
     await close_pool()
 
 

@@ -1,5 +1,5 @@
 # The shared data layer on our own server: the API (with its browser inside) and Postgres.
-# Copy the four values below into .env.datalayer, then:
+# Set the values below in .env.datalayer, then:
 #   docker compose --env-file .env.datalayer -f docker-compose.datalayer.yml up -d --build
 # See docs/DATA_LAYER.md.
 name: datalayer
@@ -15,6 +15,8 @@ services:
       DATA_LAYER_DATABASE_URL: postgresql://datalayer:${DATA_LAYER_DB_PASSWORD:?set it}@postgres:5432/datalayer
       LAKECURRENT_BASE_URL: ${DATA_LAYER_SEARCH_URL:?set it}
       ADAPTER_API_TOKEN: ${ADAPTER_API_TOKEN:-}
+      # Empty = no paid lookups. Each product also has a spend cap that starts at $$0.
+      DATA_LAYER_TREG_KEY: ${DATA_LAYER_TREG_KEY:-}
       # LakeStream's settings need it to start. Nothing here signs a login with it.
       JWT_SECRET: ${JWT_SECRET:?set it}
     ports:

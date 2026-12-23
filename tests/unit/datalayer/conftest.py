@@ -63,6 +63,7 @@ async def pool(postgres, monkeypatch):
     await admin.execute(f"CREATE SCHEMA {schema}")
     url = f"{postgres}{'&' if '?' in postgres else '?'}search_path={schema}"
     monkeypatch.setattr(get_settings(), "data_layer_database_url", url)
+    monkeypatch.setattr(get_settings(), "data_layer_treg_key", "")  # never the real Treg
     monkeypatch.setattr(db, "_lock", asyncio.Lock())
     api._calls.clear()
     await db.migrate()

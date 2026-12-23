@@ -4,10 +4,14 @@ from __future__ import annotations
 
 STATUS = {
     "invalid_request": 400,
+    "idempotency_key_missing": 400,
     "unauthorized": 401,
+    "spend_cap_reached": 402,
     "missing_scope": 403,
     "not_found": 404,
+    "request_in_progress": 409,
     "too_large": 413,
+    "idempotency_key_reused": 422,
     "rate_limited": 429,
     "internal": 500,
     "unavailable": 503,
