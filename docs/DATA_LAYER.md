@@ -64,12 +64,13 @@ How the money is counted:
   time, and settled to the real charge after it. Over a cap the answer is 402 and
   nothing is called.
 - When the charge is not known (a timeout, a slow provider), the whole amount stays
-  held and the lookup is `pending`. Reading it again checks with Treg. If it never
+  held, over midnight and month end too, and the lookup is `pending`. Reading it again checks with Treg. If it never
   settles, `spend show` lists it, and a person looks it up at Treg and runs
   `spend settle <id> <usd>`.
 - The same `Idempotency-Key` never pays twice. An answer bought in the last 30 days
-  is given to every product for free. After that the answer is erased and the spend
-  row stays.
+  is given to every product for free. `from_cache` and the $0 cost show that it was
+  bought before, never by whom. After that the answer and the hashes of the question
+  are erased, and the spend row stays.
 - Two requests for the same new question with different keys, at the same moment,
   both pay.
 - An error here is never a reason to call Treg directly, or the cap means nothing.
@@ -78,8 +79,9 @@ How the money is counted:
 
 `POST /api/v1/record-reports` takes a hard bounce or a wrong person, by `lookup_id` or
 by `address_uid` (a hash, so the address is not sent again). Every stored answer with
-that address is flagged for all products and never given again. If a provider sells the
-same address later, the new answer arrives flagged. The hash is kept for that.
+that address is flagged for all products and never given as good again. If a provider
+sells the same wrong answer later, it arrives flagged, and repeats of that question get
+it back flagged and free. Two hashes stay for that, of the address and of the answer.
 
 `GET /api/v1/sources` gives each source a score from 0 to 100 over 7 days: the share of
 usable answers times the share not reported wrong. Under 20 calls there is no score.

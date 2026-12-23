@@ -17,7 +17,7 @@ from src.datalayer import spend, treg
 from src.datalayer.cache import clean, key_hash
 from src.datalayer.db import get_pool, write_audit
 from src.datalayer.errors import ApiError
-from src.datalayer.health import address_uid
+from src.datalayer.health import address_uid, answer_hash, hold_reports
 from src.datalayer.keys import Key
 from src.datalayer.service import stamp
 
@@ -141,19 +141,23 @@ async def start(
                                "A request with this Idempotency-Key is still running")
             return _view(before), True
 
+        await hold_reports(conn)
+        # An answer that arrived flagged is a wrong one bought again. It is given back
+        # with its flag, or every new request would pay for it once more.
         kept = await conn.fetchrow(
-            "SELECT output, source, fetched_at, address_uid FROM lookups WHERE kind = $1 "
-            "AND input_hash = $2 AND output IS NOT NULL AND NOT from_cache AND flagged IS NULL "
+            "SELECT * FROM lookups WHERE kind = $1 AND input_hash = $2 AND output IS NOT NULL "
+            "AND NOT from_cache AND (flagged IS NULL OR flagged_at = fetched_at) "
             "AND fetched_at > now() - $3::interval "
-            "ORDER BY fetched_at DESC LIMIT 1", kind, question, KEEP)
+            "ORDER BY flagged IS NOT NULL, fetched_at DESC LIMIT 1", kind, question, KEEP)
         if kept:
             row = await conn.fetchrow(
                 "INSERT INTO lookups (product, key_id, idempotency_key, body_hash, kind, "
                 "input_hash, status, output, source, from_cache, reserved_usd, charged_usd, "
-                "fetched_at, found, address_uid) "
-                "VALUES ($1, $2, $3, $4, $5, $6, 'done', $7, $8, true, 0, 0, $9, true, $10) "
+                "fetched_at, found, address_uid, flagged, flagged_at) VALUES "
+                "($1, $2, $3, $4, $5, $6, 'done', $7, $8, true, 0, 0, $9, true, $10, $11, $12) "
                 "RETURNING *", key.product, key.id, idempotency_key, body_hash, kind, question,
-                kept["output"], kept["source"], kept["fetched_at"], kept["address_uid"])
+                kept["output"], kept["source"], kept["fetched_at"], kept["address_uid"],
+                kept["flagged"], kept["flagged_at"])
             await write_audit(conn, **audit, target_id=str(row["id"]), outcome="ok")
             return _view(row), False
 
@@ -187,6 +191,7 @@ async def start(
 async def _record(lookup_id: UUID, answer: treg.Answer) -> dict[str, Any]:
     """Store an answer. A pending one keeps its reservation, a final one is settled once."""
     async with (await get_pool()).acquire() as conn, conn.transaction():
+        await hold_reports(conn)
         row = await conn.fetchrow("SELECT * FROM lookups WHERE id = $1 FOR UPDATE", lookup_id)
         if row["charged_usd"] is not None:
             return _view(row)
@@ -209,13 +214,15 @@ async def _record(lookup_id: UUID, answer: treg.Answer) -> dict[str, Any]:
             "UPDATE lookups SET status = $2, problem = $3, output = $4, source = $5, "
             "charged_usd = $6, treg_call_id = coalesce($7, treg_call_id), fetched_at = now(), "
             "found = $8, address_uid = $9, "
-            # An address that was reported before is flagged on arrival.
+            # What was reported before is flagged on arrival.
             "flagged = r.problem, flagged_at = CASE WHEN r.problem IS NOT NULL THEN now() END "
-            "FROM (SELECT (SELECT problem FROM record_reports WHERE address_uid = $9 "
+            "FROM (SELECT (SELECT problem FROM record_reports "
+            "WHERE address_uid = $9 OR answer_hash = $10 "
             "ORDER BY created_at DESC LIMIT 1) AS problem) r "
             "WHERE id = $1 RETURNING lookups.*", lookup_id, answer.status, answer.problem,
             output if found else None, answer.source or row["source"], answer.charged_usd,
-            answer.call_id, found, address)
+            answer.call_id, found, address,
+            answer_hash(row["kind"], row["input_hash"], output) if found else None)
         await conn.execute(
             "UPDATE audit SET outcome = $2, reason = $3, cost_usd = $4 "
             "WHERE id = $1 AND outcome = 'pending'", row["audit_id"],
@@ -239,8 +246,13 @@ async def get(key: Key, lookup_id: str) -> dict[str, Any]:
 
 
 async def clear_old_answers() -> int:
-    """Take personal data out of answers older than 30 days. The spend row stays."""
+    """Take personal data, hashes of it too, out of lookups after 30 days.
+
+    The spend row stays. Its idempotency key still works as a guard: a repeat then
+    is refused, never paid again.
+    """
     done = await (await get_pool()).execute(
-        "UPDATE lookups SET output = NULL, address_uid = NULL WHERE output IS NOT NULL "
-        "AND fetched_at < now() - $1::interval", KEEP)
+        "UPDATE lookups SET output = NULL, address_uid = NULL, input_hash = '', body_hash = '' "
+        "WHERE (created_at < now() - $1::interval OR fetched_at < now() - $1::interval) "
+        "AND (output IS NOT NULL OR address_uid IS NOT NULL OR input_hash <> '')", KEEP)
     return int(done.split()[-1])

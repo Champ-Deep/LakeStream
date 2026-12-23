@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from decimal import Decimal
 
 import httpx
 import pytest
 
-from src.datalayer import health, keys, spend
+from src.datalayer import health, keys, lookups, spend
 from tests.unit.datalayer.test_api import engine, fits, refused, site  # noqa: F401
 from tests.unit.datalayer.test_lookups import ASK, FOUND, cap, fake, look  # noqa: F401
 
@@ -40,18 +41,63 @@ async def test_a_bounce_flags_every_copy_and_stops_the_cache(pool, client, cap, 
         fits("Lookup", got)
         assert got["flagged"] == "hard_bounce"
 
-    # Asked again, it is bought again. The same dead address arrives flagged and is not kept.
+    # Asked again, it is bought once more. The same dead address arrives flagged, and
+    # from then on it comes back flagged and free.
     again = (await look(client, "k3")).json()
     assert not again["from_cache"] and again["flagged"] == "hard_bounce" and len(fake.calls) == 2
-    fake.answer = fake.paid({"email": "a.rao@acme.example"})
-    better = (await look(client, "k4")).json()
-    assert better["flagged"] is None
-    assert (await look(client, "k5")).json()["output"]["email"] == "a.rao@acme.example"
-    assert len(fake.calls) == 3
+    third = (await look(client, "k4")).json()
+    assert third["from_cache"] and third["flagged"] == "hard_bounce" and third["cost_usd"] == 0
+    assert len(fake.calls) == 2
     row = await pool.fetchrow("SELECT * FROM audit WHERE action = 'record_report.create'")
     assert (row["outcome"], row["reason"], row["counts"]) == (
         "ok", "hard_bounce", {"lookups_flagged": 2})
     assert BOUNCED not in str(dict(row))
+
+
+async def test_a_better_answer_after_a_bounce_is_kept(client, cap, fake):  # noqa: F811
+    await look(client)
+    await tell(client, address_uid=BOUNCED)
+    fake.answer = fake.paid({"email": "a.rao@acme.example"})
+    assert (await look(client, "k2")).json()["flagged"] is None
+    again = (await look(client, "k3")).json()
+    assert again["output"]["email"] == "a.rao@acme.example" and again["flagged"] is None
+    assert len(fake.calls) == 2
+
+
+@pytest.mark.parametrize("kind, answer", [
+    ("person", {"full_name": "Someone Else", "title": "CFO"}),
+    ("phone", {"phone": "+10000000000"}),
+])
+async def test_a_wrong_person_sold_again_arrives_flagged(client, cap, fake, kind, answer):  # noqa: F811
+    fake.answer = fake.paid(answer)
+    body = ASK | {"kind": kind}
+    lookup = (await look(client, body=body)).json()["id"]
+    await tell(client, problem="wrong_person", lookup_id=lookup)
+    for i in range(3):
+        assert (await look(client, f"n{i}", body)).json()["flagged"] == "wrong_person"
+    assert len(fake.calls) == 2
+
+
+async def test_an_answer_stored_during_a_report_is_not_missed(pool, client, cap, fake):  # noqa: F811
+    async with pool.acquire() as conn, conn.transaction():
+        await health.hold_reports(conn, exclusive=True)  # a report is half done
+        buying = asyncio.create_task(look(client))
+        await asyncio.sleep(0.3)
+        assert not buying.done()
+        await conn.execute(
+            "INSERT INTO record_reports (product, key_id, idempotency_key, body_hash, problem, "
+            "address_uid, lookups_flagged) SELECT 'champsets', id, 'x', '', 'hard_bounce', $1, 0 "
+            "FROM api_keys LIMIT 1", BOUNCED)
+    assert (await buying).json()["flagged"] == "hard_bounce"
+
+
+async def test_an_erased_answer_is_reported_by_its_address(pool, client, cap, fake):  # noqa: F811
+    old = (await look(client)).json()["id"]
+    await pool.execute("UPDATE lookups SET fetched_at = fetched_at - interval '31 days'")
+    await lookups.clear_old_answers()
+    resp = await tell(client, lookup_id=old)
+    refused(resp, 400, "invalid_request", "lookup_id")
+    assert "address_uid" in resp.json()["error"]
 
 
 async def test_a_bounce_also_flags_the_check_that_called_it_valid(client, cap, fake):  # noqa: F811
@@ -169,5 +215,6 @@ async def test_pages_and_searches_are_counted(pool, client, site, engine):  # no
     assert rest == {"data": got["data"][1:], "next_cursor": None}
     await pool.execute("UPDATE source_days SET day = day - 7")
     assert (await sources(client))["data"] == []
-    refused(await client.get("/api/v1/sources", params={"limit": 0}), 400, "invalid_request",
-            "limit")
+    for name, bad in (("limit", 0), ("cursor", "nonsense"), ("cursor", "page:\x00")):
+        refused(await client.get("/api/v1/sources", params={name: bad}), 400, "invalid_request",
+                name)

@@ -11,6 +11,7 @@ import time
 from collections import deque
 from collections.abc import Awaitable, Callable
 from decimal import Decimal
+from traceback import extract_tb
 from typing import Annotated, Any, Literal
 from uuid import UUID, uuid4
 
@@ -84,7 +85,11 @@ def as_api_error(e: Exception, request_id: str) -> ApiError:
         log.error("data_layer_database_error", error=type(e).__name__)
         return ApiError("unavailable", "The data layer's database cannot be reached",
                         retry_after=30)
-    log.error("data_layer_error", request_id=request_id, exc_info=e)
+    # Type and place only: the message, and the locals a console traceback prints,
+    # can hold the key or a person's details.
+    log.error("data_layer_error", request_id=request_id, error=type(e).__name__, at=[
+        f"{f.filename.rpartition('/src/')[2]}:{f.lineno}"
+        for f in extract_tb(e.__traceback__)[-5:]])
     return ApiError("internal", "Something went wrong on our side")
 
 
@@ -206,8 +211,8 @@ def idempotency_key_of(value: str | None) -> str:
         value = value[1:-1]
     if not value:
         raise ApiError("idempotency_key_missing", "This request needs an Idempotency-Key header")
-    if len(value) > 200:
-        raise ApiError("invalid_request", "Idempotency-Key: at most 200 characters",
+    if not re.fullmatch(r"[\x20-\x7e]{1,200}", value):
+        raise ApiError("invalid_request", "Idempotency-Key: at most 200 plain characters",
                        "Idempotency-Key")
     return value
 
@@ -242,7 +247,7 @@ async def get_spend(key: Annotated[Key, Depends(Scope("spend:read"))]) -> dict[s
 async def list_sources(
     _: Annotated[Key, Depends(Scope("sources:read"))],
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
-    cursor: Annotated[str, Query(max_length=300)] = "",
+    cursor: Annotated[str, Query(max_length=300, pattern=health.CURSOR)] = "",
 ) -> dict[str, Any]:
     return await health.list_sources(limit, cursor)
 

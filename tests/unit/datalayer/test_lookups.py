@@ -213,6 +213,21 @@ async def test_a_bought_answer_is_free_for_everyone_for_30_days(pool, client, ca
     assert await pool.fetchval("SELECT sum(charged_usd) FROM lookups") == Decimal("0.04")
 
 
+async def test_nothing_about_a_person_stays_after_30_days(pool, client, cap, fake):
+    fake.answer = fake.paid({"valid": None})
+    check = {"kind": "email_check", "input": {"email": "a@acme.example"}, "max_cost_usd": 0.1}
+    await look(client, body=check)  # a miss
+    fake.answer = httpx.ReadTimeout("slow")
+    await look(client, "k2", check)  # never answered
+    await pool.execute("UPDATE lookups SET created_at = created_at - interval '31 days'")
+    assert (await lookups.clear_old_answers(), await lookups.clear_old_answers()) == (2, 0)
+    for row in await pool.fetch("SELECT * FROM lookups"):
+        assert (row["output"], row["address_uid"], row["input_hash"], row["body_hash"]) == (
+            None, None, "", "")
+    refused(await look(client, "k2", check), 422, "idempotency_key_reused")
+    assert len(fake.calls) == 2
+
+
 async def test_a_miss_can_cost_money_and_is_not_kept(client, cap, fake):
     fake.answer = fake.paid({"email": None}, "5000")
     body = (await look(client)).json()
@@ -231,6 +246,9 @@ async def test_a_miss_can_cost_money_and_is_not_kept(client, cap, fake):
     lambda _: httpx.Response(202, json={"_treg": {"charged_micro": 20000}}),
     lambda _: httpx.Response(200, json={"_treg": {"outcome": "pending"}}),
     lambda _: httpx.Response(504, text="gateway timeout"),
+    lambda _: httpx.Response(504, json={}, headers={"x-treg-call-id": "c1"}),
+    lambda _: httpx.Response(408, text="gateway timeout"),
+    lambda _: httpx.Response(503, text="gateway", headers={"retry-after": "1"}),
     lambda _: httpx.Response(200, text="<html>"),
     lambda _: httpx.Response(200, json={"output": FOUND}, headers={"x-treg-cost-micro": "?"}),
 ])
@@ -241,6 +259,14 @@ async def test_the_whole_amount_stays_held(client, cap, fake, answer):
     assert (body["status"], body["cost_usd"], body["reserved_usd"]) == ("pending", None, 0.1)
     assert (await left(client))["reserved_usd"] == 0.1 and len(fake.calls) == 1
     await look(client)  # a repeat asks nobody
+    assert len(fake.calls) == 1
+
+
+async def test_a_held_amount_stays_over_midnight_and_month_end(pool, client, cap, fake):
+    fake.answer = httpx.ReadTimeout("slow")
+    await look(client, body=ASK | {"max_cost_usd": 1})
+    await pool.execute("UPDATE lookups SET created_at = created_at - interval '40 days'")
+    refused(await look(client, "k2"), 402, "spend_cap_reached")
     assert len(fake.calls) == 1
 
 
@@ -272,6 +298,11 @@ async def test_a_person_settles_what_never_became_known(pool, client, cap, fake)
     lookup = UUID((await look(client)).json()["id"])
     assert not await spend.settle(lookup, Decimal(0), "test")  # it may still be running
     await pool.execute("UPDATE lookups SET created_at = created_at - interval '6 minutes'")
+    for bad in ("-5", "NaN", "Infinity"):
+        with pytest.raises(ValueError, match="amount"):
+            await spend.settle(lookup, Decimal(bad), "test")
+        with pytest.raises(ValueError, match="amount"):
+            await spend.set_cap("champsets", Decimal(1), Decimal(bad), "test")
     assert await spend.settle(lookup, Decimal("0.02"), "test")
     assert not await spend.settle(lookup, Decimal(0), "test")
     body = (await client.get(f"/api/v1/lookups/{lookup}")).json()

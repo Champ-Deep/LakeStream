@@ -73,8 +73,13 @@ def _charge(resp: httpx.Response, info: dict[str, Any]) -> Decimal | None:
                   resp.headers.get("x-treg-cost-micro"), info.get("charged_micro")):
         if micro is not None:
             return _usd(micro)
-    from_treg = info or any(h.startswith("x-treg-") for h in resp.headers)
-    return Decimal(0) if from_treg or 400 <= resp.status_code < 500 else None
+    if resp.status_code in (408, 499, 504):  # somebody gave up waiting
+        return None
+    return Decimal(0) if info or _from_treg(resp) or 400 <= resp.status_code < 500 else None
+
+
+def _from_treg(resp: httpx.Response) -> bool:
+    return any(h.startswith("x-treg-") for h in resp.headers)
 
 
 def _refusal(resp: httpx.Response, body: dict[str, Any]) -> str:
@@ -101,7 +106,9 @@ async def call(
         async with _client() as client:
             resp = await client.post(f"/call/{agent}", json=body, headers=headers)
             wait = resp.headers.get("retry-after", "")
-            if resp.status_code == 503 and wait.isdigit() and 0 < int(wait) <= 5:
+            # Only Treg's own 503 says that nothing was billed.
+            if (resp.status_code == 503 and _from_treg(resp)
+                    and wait.isdigit() and 0 < int(wait) <= 5):
                 await asyncio.sleep(int(wait))
                 resp = await client.post(f"/call/{agent}", json=body, headers=headers)
     except (httpx.ConnectError, httpx.ConnectTimeout):

@@ -269,7 +269,7 @@ paths:
       x-scope: sources:read
       parameters:
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
-        - { name: cursor, in: query, description: next_cursor of the page before., schema: { type: string, maxLength: 300 } }
+        - { name: cursor, in: query, description: next_cursor of the page before., schema: { type: string, maxLength: 300, pattern: "^((lookup|page|search):.+)?$" } }
       responses:
         "200":
           description: The sources, by type and name.
@@ -297,7 +297,7 @@ paths:
       summary: Report a bounced address or a wrong person
       description: >-
         Flags every stored answer with that address, for all products. A flagged answer
-        is not given again, and the source's score drops. Only these two problems are
+        is never given as good again, and the source's score drops. Only these two problems are
         taken. Never report replies, meetings or opens here.
       x-scope: records:write
       parameters:
@@ -561,7 +561,7 @@ components:
       properties:
         cap_usd: { type: number, minimum: 0 }
         spent_usd: { type: number, minimum: 0 }
-        reserved_usd: { type: number, minimum: 0 }
+        reserved_usd: { type: number, minimum: 0, description: "Charges not known yet, from any day." }
         left_usd: { type: number, minimum: 0 }
         resets_at: { $ref: "#/components/schemas/Timestamp" }
     Spend:

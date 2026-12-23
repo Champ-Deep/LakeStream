@@ -18,10 +18,12 @@ import mcp.types as types
 from mcp.server.lowlevel import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from pydantic import BaseModel, Field, ValidationError
+from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
-from starlette.types import Receive, Scope, Send
+from starlette.types import Message, Receive, Scope, Send
 
 from src.datalayer import api, health, lookups, service
+from src.datalayer.cache import key_hash
 from src.datalayer.errors import ApiError
 
 
@@ -35,7 +37,7 @@ class _LookupId(api.Body):
 
 class _Page(api.Body):
     limit: Annotated[int, Field(ge=1, le=200)] = 50
-    cursor: Annotated[str, Field(max_length=300)] = ""
+    cursor: Annotated[str, Field(max_length=300, pattern=health.CURSOR)] = ""
 
 
 class _Confirm(BaseModel):
@@ -74,10 +76,27 @@ async def _list_sources(body: _Page, _: Request) -> dict[str, Any]:
     return await health.list_sources(body.limit, body.cursor)
 
 
-def _preview(will_do: str, affects: str, cost: float) -> dict[str, Any]:
-    return {"preview": True, "will_do": will_do, "affects": affects, "visible_to": "your_team",
-            "cost_usd": cost, "can_undo": False, "sends_messages": False,
-            "idempotency_key": str(uuid4())}
+def _seal(body: BaseModel, nonce: str) -> str:
+    """The preview's key, made from its input, so a yes to one input cannot run another."""
+    asked = body.model_dump_json(exclude={"confirm", "idempotency_key"})
+    return f"{nonce}.{key_hash(nonce + type(body).__name__ + asked)[:32]}"
+
+
+def _preview(
+    body: BaseModel, will_do: str, count: int | None, kind: str, cost: float,
+) -> dict[str, Any]:
+    return {"preview": {"will_do": will_do, "affects": {"count": count, "kind": kind},
+                        "visible_to": "your_team", "cost_usd": cost, "can_undo": False,
+                        "sends_messages": False},
+            "idempotency_key": _seal(body, uuid4().hex), "done": False}
+
+
+def _agreed(body: _Confirm) -> str:
+    key = api.idempotency_key_of(body.idempotency_key)
+    if key != _seal(body, key.partition(".")[0]):
+        raise ApiError("idempotency_key_reused",
+                       "This is not the idempotency_key of a preview of this input")
+    return key
 
 
 async def _start_lookup(body: _Lookup, request: Request) -> dict[str, Any]:
@@ -85,26 +104,29 @@ async def _start_lookup(body: _Lookup, request: Request) -> dict[str, Any]:
     if not body.confirm:
         lookups.tidy(body.kind, given)  # a wrong input is refused now, not after the yes
         return _preview(
+            body,
             f"Buy one {body.kind} lookup for at most ${body.max_cost_usd}. It is free when the "
             "answer was bought in the last 30 days, and a miss can still cost money.",
-            "1 lookup", float(body.max_cost_usd))
+            1, "lookup", float(body.max_cost_usd))
     lookup, _ = await lookups.start(
         request.state.key, body.kind, given, body.max_cost_usd,
-        api.idempotency_key_of(body.idempotency_key), request.state.request_id, "mcp")
-    return lookup
+        _agreed(body), request.state.request_id, "mcp")
+    return {"done": True, "result": lookup}
 
 
 async def _create_record_report(body: _Report, request: Request) -> dict[str, Any]:
     if not body.confirm:
         health.one_of(body.lookup_id, body.address_uid)
+        # How many is not told: some may be another product's lookups.
         return _preview(
+            body,
             f"Mark the answers with this record as {body.problem}, so that no product is given "
             "them again, and lower the score of their source.",
-            "every stored lookup with the same address or answer", 0)
+            None, "stored lookup with the same address or answer", 0)
     report, _ = await health.report(
         request.state.key, body.problem, body.lookup_id, body.address_uid,
-        api.idempotency_key_of(body.idempotency_key), request.state.request_id, "mcp")
-    return report
+        _agreed(body), request.state.request_id, "mcp")
+    return {"done": True, "result": report}
 
 
 @dataclass(frozen=True)
@@ -152,7 +174,7 @@ TOOLS = {
     "create_record_report": Tool(
         "Report a wrong record",
         "Report a hard bounce or a wrong person, by lookup_id or address_uid. The record is not "
-        "given to any product again. Never report replies, meetings or opens." + _ASK_FIRST,
+        "given as good to any product again. Never report replies, meetings or opens." + _ASK_FIRST,
         "records:write", _Report, _create_record_report, writes=True),
 }
 
@@ -235,4 +257,10 @@ class Endpoint:
                 response.headers["Allow"] = "POST"
             await response(scope, receive, send)
             return
-        await _manager.handle_request(scope, receive, send)
+
+        async def with_id(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                MutableHeaders(scope=message)["X-Request-Id"] = request.state.request_id
+            await send(message)
+
+        await _manager.handle_request(scope, receive, with_id)

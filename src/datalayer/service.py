@@ -94,8 +94,8 @@ async def _read_and_count(url: str) -> dict[str, Any]:
 
 
 async def fetch_page(url: str, max_chars: int, fresh: bool) -> dict[str, Any]:
-    url = normalise_url(url)
     try:
+        url = normalise_url(url)
         await ensure_safe_url(url)
     except ResolveError:
         pass  # a dead name is an answer about the page, not a mistake in the request
@@ -103,6 +103,8 @@ async def fetch_page(url: str, max_chars: int, fresh: bool) -> dict[str, Any]:
         # Which address a private name points to is not the caller's business.
         raise ApiError("invalid_request", "url: this address is not on the public web",
                        "url") from e
+    except ValueError as e:
+        raise ApiError("invalid_request", "url: this is not a valid address", "url") from e
     page, fetched_at, from_cache = await cached(
         "page", url, lambda: _read_and_count(url), lambda p: p["problem"] is None, fresh)
     text = page["text"]
@@ -161,7 +163,7 @@ async def get_spend(product: str) -> dict[str, Any]:
     now = await spend.used(await get_pool(), product)
 
     def part(name: str) -> dict[str, Any]:
-        cap, spent, reserved = (now[f"{name}_{k}"] for k in ("cap", "spent", "reserved"))
+        cap, spent, reserved = now[f"{name}_cap"], now[f"{name}_spent"], now["reserved"]
         return {"cap_usd": float(cap), "spent_usd": float(spent), "reserved_usd": float(reserved),
                 "left_usd": float(max(cap - spent - reserved, 0)),
                 "resets_at": stamp(now[f"{name}_ends"])}

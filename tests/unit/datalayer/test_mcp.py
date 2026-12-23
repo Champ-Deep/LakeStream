@@ -40,7 +40,7 @@ def call(client):
 def use(call):
     async def run(name, _version=VERSIONS[0], **arguments):
         resp = await call("tools/call", {"name": name, "arguments": arguments}, _version)
-        assert resp.status_code == 200, resp.text
+        assert resp.status_code == 200 and resp.headers["x-request-id"], resp.text
         got = resp.json()["result"]
         assert json.loads(got["content"][0]["text"]) == got["structuredContent"]
         return got["structuredContent"], got.get("isError", False)
@@ -83,26 +83,34 @@ async def test_reading_tools(use, site, engine, version):  # noqa: F811
 
 
 async def test_buying_needs_a_preview_a_yes_and_its_key(pool, use, cap, fake):  # noqa: F811
-    preview, is_error = await use("start_lookup", **ASK)
+    first, is_error = await use("start_lookup", **ASK)
+    preview = first["preview"]
     assert not is_error and preview["cost_usd"] == 0.1 and preview["can_undo"] is False
+    assert first["done"] is False and preview["affects"] == {"count": 1, "kind": "lookup"}
     assert set(preview) >= {"will_do", "affects", "visible_to", "sends_messages"}
     assert fake.calls == [] and await pool.fetchval("SELECT count(*) FROM lookups") == 0
 
     body, is_error = await use("start_lookup", **ASK, confirm=True)
     assert is_error and body["code"] == "idempotency_key_missing" and fake.calls == []
 
-    yes = ASK | {"confirm": True, "idempotency_key": preview["idempotency_key"]}
-    bought, is_error = await use("start_lookup", **yes)
+    yes = ASK | {"confirm": True, "idempotency_key": first["idempotency_key"]}
+    for other in (yes | {"max_cost_usd": 1}, yes | {"idempotency_key": "made-up"}):
+        body, is_error = await use("start_lookup", **other)
+        assert is_error and body["code"] == "idempotency_key_reused" and fake.calls == []
+    ran, is_error = await use("start_lookup", **yes)
+    bought = ran["result"]
     fits("Lookup", bought)
-    assert not is_error and bought["cost_usd"] == 0.02
-    assert (await use("start_lookup", **yes))[0] == bought and len(fake.calls) == 1
+    assert not is_error and ran["done"] is True and bought["cost_usd"] == 0.02
+    assert (await use("start_lookup", **yes))[0] == ran and len(fake.calls) == 1
     assert (await use("get_lookup", id=bought["id"]))[0] == bought
     row = await pool.fetchrow("SELECT * FROM audit WHERE action = 'lookup.start'")
     assert (row["actor_type"], row["outcome"]) == ("mcp", "ok")
 
 
 async def test_the_cap_holds_here_too(pool, use, fake):  # noqa: F811
-    body, is_error = await use("start_lookup", **ASK, confirm=True, idempotency_key="k")
+    first, _ = await use("start_lookup", **ASK)
+    body, is_error = await use("start_lookup", **ASK, confirm=True,
+                               idempotency_key=first["idempotency_key"])
     fits("Error", body)
     assert is_error and body["code"] == "spend_cap_reached" and fake.calls == []
     row = await pool.fetchrow("SELECT * FROM audit WHERE outcome = 'refused'")
@@ -112,11 +120,12 @@ async def test_the_cap_holds_here_too(pool, use, fake):  # noqa: F811
 
 async def test_reporting_a_record(pool, use):
     preview, _ = await use("create_record_report", problem="hard_bounce", address_uid=BOUNCED)
-    assert preview["preview"] and await pool.fetchval("SELECT count(*) FROM record_reports") == 0
+    assert preview["done"] is False
+    assert await pool.fetchval("SELECT count(*) FROM record_reports") == 0
     body, is_error = await use("create_record_report", problem="hard_bounce", address_uid=BOUNCED,
                                confirm=True, idempotency_key=preview["idempotency_key"])
-    fits("RecordReport", body)
-    assert not is_error
+    fits("RecordReport", body["result"])
+    assert body["done"] is True and not is_error
 
 
 @pytest.mark.parametrize("name, arguments, code, field", [
@@ -126,6 +135,9 @@ async def test_reporting_a_record(pool, use):
     ("start_lookup", ASK | {"input": {"full_name": "A"}}, "invalid_request", "input"),
     ("create_record_report", {"problem": "hard_bounce"}, "invalid_request", None),
     ("get_lookup", {"id": "7"}, "not_found", None),
+    ("list_sources", {"cursor": "nonsense"}, "invalid_request", "cursor"),
+    ("start_lookup", ASK | {"confirm": True, "idempotency_key": "a\x00"}, "invalid_request",
+     "Idempotency-Key"),
     ("drop_tables", {}, "not_found", None),
 ])
 async def test_refusals_have_the_error_shape(use, name, arguments, code, field):
@@ -149,10 +161,17 @@ async def test_the_gate_is_the_same_as_for_the_routes(call, client):
     assert (resp.status_code, resp.headers["allow"]) == (405, "POST")
 
 
-async def test_a_fault_shows_nothing_of_itself(use, monkeypatch):
-    async def boom(_):
+async def test_a_fault_shows_nothing_of_itself(use, client, key, monkeypatch, capsys):
+    async def boom(*_):
         raise RuntimeError("secret detail")
 
     monkeypatch.setattr(mcp.service, "get_spend", boom)
+    monkeypatch.setattr(mcp.lookups, "start", boom)
     body, is_error = await use("get_spend")
     assert is_error and body["code"] == "internal" and "secret" not in str(body)
+    refused(await client.post("/api/v1/lookups", json=ASK, headers={"Idempotency-Key": "k"}),
+            500, "internal")
+    logged = "".join(capsys.readouterr())
+    assert "RuntimeError" in logged and "datalayer/mcp.py:" in logged
+    for secret in (key[12:], "secret detail", "Asha", "acme.example"):
+        assert secret not in logged

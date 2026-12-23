@@ -24,19 +24,18 @@ from src.datalayer.db import close_pool, get_pool, write_audit
 from src.datalayer.errors import ApiError
 from src.datalayer.keys import PRODUCTS
 
-# Days and months are UTC.
+# Days and months are UTC. An unknown charge is held against every day and month
+# until it is settled, or a slow answer would free its money at midnight.
 _USED = """
 SELECT
     coalesce(sum(charged_usd) FILTER (WHERE created_at >= day), 0) AS day_spent,
-    coalesce(sum(reserved_usd) FILTER (WHERE created_at >= day AND charged_usd IS NULL), 0)
-        AS day_reserved,
     coalesce(sum(charged_usd), 0) AS month_spent,
-    coalesce(sum(reserved_usd) FILTER (WHERE charged_usd IS NULL), 0) AS month_reserved,
+    coalesce(sum(reserved_usd) FILTER (WHERE charged_usd IS NULL), 0) AS reserved,
     coalesce((SELECT daily_usd FROM spend_caps WHERE product = $1), 0) AS day_cap,
     coalesce((SELECT monthly_usd FROM spend_caps WHERE product = $1), 0) AS month_cap,
     day + interval '1 day' AS day_ends, month + interval '1 month' AS month_ends
 FROM (SELECT date_trunc('day', now(), 'UTC') AS day, date_trunc('month', now(), 'UTC') AS month) t
-LEFT JOIN lookups ON product = $1 AND created_at >= month
+LEFT JOIN lookups ON product = $1 AND (created_at >= month OR charged_usd IS NULL)
 GROUP BY day, month
 """
 
@@ -57,11 +56,17 @@ async def check(conn: Any, product: str, cost: Decimal) -> None:
         "SELECT pg_advisory_xact_lock(hashtextextended('spend:' || $1, 0))", product)
     now = await used(conn, product)
     for part, word in (("day", "daily"), ("month", "monthly")):
-        if now[f"{part}_spent"] + now[f"{part}_reserved"] + cost > now[f"{part}_cap"]:
+        if now[f"{part}_spent"] + now["reserved"] + cost > now[f"{part}_cap"]:
             raise ApiError(
                 "spend_cap_reached",
                 f"This would pass the {word} spend cap of ${now[f'{part}_cap']:.2f}. "
                 "Nothing was spent.")
+
+
+def _amount(usd: Decimal) -> Decimal:
+    if not usd.is_finite() or usd < 0:
+        raise ValueError("An amount is a number of dollars, 0 or more")
+    return usd
 
 
 async def set_cap(product: str, daily: Decimal, monthly: Decimal, actor: str) -> None:
@@ -73,7 +78,7 @@ async def set_cap(product: str, daily: Decimal, monthly: Decimal, actor: str) ->
             "VALUES ($1, $2, $3, $4) ON CONFLICT (product) DO UPDATE SET "
             "daily_usd = excluded.daily_usd, monthly_usd = excluded.monthly_usd, "
             "updated_by = excluded.updated_by, updated_at = now()",
-            product, daily, monthly, actor)
+            product, _amount(daily), _amount(monthly), actor)
         await write_audit(
             conn, actor_type="person", actor_id=actor, owner_id=product, action="spend_cap.update",
             target_type="spend_cap", target_id=product, outcome="ok", approved_by=actor,
@@ -87,7 +92,7 @@ async def settle(lookup_id: UUID, charged: Decimal, actor: str) -> bool:
             "UPDATE lookups SET charged_usd = $2, status = 'failed', "
             "problem = 'settled_by_person', fetched_at = now() "
             "WHERE id = $1 AND charged_usd IS NULL AND created_at < now() - interval '5 minutes' "
-            "RETURNING product", lookup_id, charged)
+            "RETURNING product", lookup_id, _amount(charged))
         if product is None:
             return False
         await write_audit(
@@ -122,7 +127,7 @@ async def _main() -> None:
             for part in ("day", "month"):
                 print(f"{product:10} {part:5}  cap ${now[part + '_cap']:.2f}  "
                       f"spent ${now[part + '_spent']:.4f}  "
-                      f"reserved ${now[part + '_reserved']:.4f}")
+                      f"reserved ${now['reserved']:.4f}")
         for row in await pool.fetch(
                 "SELECT id, product, kind, reserved_usd, created_at, treg_call_id FROM lookups "
                 "WHERE charged_usd IS NULL AND created_at < now() - interval '1 hour' "
