@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from starlette.requests import Request
 
 from src.config.settings import Settings, get_settings
 from src.services import sign_in as sign_in_module
@@ -214,14 +215,34 @@ async def test_an_unknown_key_does_not_give_a_new_request_limit(pool, monkeypatc
     (1, "", "203.0.113.7"),
 ])
 def test_only_our_own_proxies_are_believed(monkeypatch, hops, header, expected):
-    from starlette.requests import Request
-
     from src.api.client_address import client_address
 
     monkeypatch.setattr(get_settings(), "trusted_proxy_hops", hops)
     request = Request({"type": "http", "client": ("203.0.113.7", 1),
                        "headers": [(b"x-forwarded-for", header.encode())]})
     assert client_address(request) == expected
+
+
+def test_an_unread_proxy_header_is_logged_once(monkeypatch):
+    from structlog.testing import capture_logs
+
+    from src.api import client_address as module
+
+    module._warn_of_an_unread_header.cache_clear()
+
+    def ask(hops, headers):
+        monkeypatch.setattr(get_settings(), "trusted_proxy_hops", hops)
+        module.client_address(Request(
+            {"type": "http", "client": ("203.0.113.7", 1), "headers": headers}))
+
+    header = [(b"x-forwarded-for", b"192.0.2.5")]
+    with capture_logs() as logs:
+        ask(0, [])
+        ask(1, header)
+        assert logs == []
+        ask(0, header)
+        ask(0, header)
+    assert [entry["event"] for entry in logs] == ["forwarded_address_ignored"]
 
 
 # --- cookies, other sites, sign-up
