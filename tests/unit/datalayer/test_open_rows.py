@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from src.datalayer import dataset_runner, mapping, watches
-from src.datalayer.extract import Cell, read
+from src.datalayer.extract import Cell, Group, read
 
 from .test_api import engine, fits, refused  # noqa: F401
 from .test_datasets import make, see, table, web  # noqa: F401
@@ -205,7 +205,7 @@ async def test_a_button_beside_the_name_leads_to_the_page(shop, collect, see):  
 
 
 def test_the_words_of_a_button_are_no_value():
-    group = read(cards("Ada", "Grace", "Alan"), LIST).groups[0]
+    group = read(cards("Ada", "Grace", "Alan", "Ada"), LIST).groups[0]  # one stands there twice
     name, bio = (next(k for k in group.keys if k.endswith(e)) for e in (".name", ".more"))
     picked = {"Name": name, "Biography": bio}
     assert all("Biography" not in r for r in mapping._take(group, picked, ["Name", "Biography"]))
@@ -231,8 +231,10 @@ def test_the_small_print_of_an_entry_is_no_list_of_its_own():
 
 async def test_an_address_is_the_last_answer_for_a_licence(monkeypatch):
     async def ask(system, user, shape, size):
-        return {"part": 0, "columns": {"License": -1}} if "part" in shape["properties"] else {
-            "rows": [{"License": said}]}
+        if "part" in shape["properties"]:
+            assert "/license" not in user  # nor is it offered to the model
+            return {"part": 0, "columns": {"License": -1}}
+        return {"rows": [{"License": said}]}
 
     monkeypatch.setattr(mapping.model, "ask", ask)
     monkeypatch.setattr(mapping.model, "configured", lambda: True)
@@ -257,3 +259,16 @@ async def test_the_label_of_a_number_is_its_column_when_the_model_misses_it(monk
                       False)
     rows, _ = await mapping.rows_of(job, "s", page, "")
     assert [r["Likes"].value for r in rows] == ["0.1k", "1.1k", "2.1k", "3.1k"]
+
+
+def test_a_name_in_a_section_leads_to_its_own_page():
+    names = ("Ada", "Grace", "Alan", "Edsger")
+    page = read(cards(*names), LIST)
+    key, more = (next(k for k in page.groups[0].keys if k.endswith(e)) for e in (".name", ".more"))
+    # The sections around them have the words of all, and the address of their first one.
+    page.groups.append(Group("list", [
+        {f"{key} #{i}": Cell(n, n) for i, n in enumerate(names)}
+        | {more: Cell("View bio", ""), f"{more} @href": Cell(f"{SHOP}/people/{n.lower()}", "")}
+        for n in names[:3]]))
+    assert [mapping.own_page({"Name": Cell(n, n)}, "Name", page) for n in names] == [
+        f"{SHOP}/people/{n.lower()}" for n in names]

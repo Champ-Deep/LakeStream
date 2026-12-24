@@ -271,7 +271,7 @@ def _buttons(group: Group) -> set[str]:
     for key in group.keys:
         there = [r for r in group.rows if key in r and f"{key} @href" in r]
         if len(there) >= MANY and len({r[key].value for r in there}) == 1 and len(
-                {r[f"{key} @href"].value for r in there}) == len(there):
+                {r[f"{key} @href"].value for r in there}) >= MANY:
             found.add(key)
     return found
 
@@ -485,6 +485,7 @@ async def _one(job: Job, page: Page, text: str) -> tuple[list[Row], str]:
         said |= {k: c for k, c in group.rows[0].items() if k not in said}
         stated, bare = _facts(job, [n for n in job.names if n not in row], group)
         row, addresses = row | stated, bare | addresses
+    said = {k: c for k, c in said.items() if c not in addresses.values()}
     missing = [n for n in job.names if n not in row]
     if missing and said and model.configured():
         picked = (await _choose(job, missing, [Group("facts", [said])]))[1]
@@ -513,10 +514,12 @@ def own_page(row: Row, first: str, page: Page) -> str | None:
              if said <= {c.value for c in beside.values()}
              for k, c in beside.items() if c.value == name and f"{k} @href" in beside}
     if not entry:
-        # The name is no link, but "View bio" beside it is.
-        entry = {beside[f"{k} @href"].value for g in page.groups for k in _buttons(g)
-                 for beside in g.rows if f"{k} @href" in beside
-                 and said <= {c.value for c in beside.values()}}
+        # The name is no link, but "View bio" beside it is. A section with many names holds the
+        # same words, so the smallest part around them counts.
+        around = [(len(beside), beside[f"{k} @href"].value) for g in page.groups
+                  for k in _buttons(g) for beside in g.rows if f"{k} @href" in beside
+                  and said <= {c.value for c in beside.values()}]
+        entry = {to for size, to in around if size == min(around)[0]}
     if len(entry) == 1:
         return entry.pop()
     found = _linked({first: row[first]} | row, [""], page).get("") or _linked(
@@ -541,6 +544,7 @@ async def more_of(job: Job, site: str, name: str, names: Iterable[str], page: Pa
         facts |= {k: c for k, c in group.rows[0].items() if k not in facts}
         stated, bare = _facts(job, [n for n in names if n not in row], group)
         row, addresses = row | stated, bare | addresses
+    facts = {k: c for k, c in facts.items() if c not in addresses.values()}
     known = job.facts.setdefault(site, {})
     row |= {n: facts[known[n]] for n in names if n not in row and known.get(n) in facts}
     missing = [n for n in names if n not in row]
