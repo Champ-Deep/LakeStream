@@ -13,7 +13,7 @@ import re
 from dataclasses import dataclass, field
 
 from src.datalayer import model
-from src.datalayer.extract import Cell, Finder, Group, Page, ground, plain, same_thing
+from src.datalayer.extract import BESIDE, Cell, Finder, Group, Page, ground, plain, same_thing
 
 CHUNK = 12_000
 MAX_CHUNKS = 5
@@ -122,12 +122,18 @@ def _linked(row: Row, own: list[str], page: Page) -> Row:
     """A row read from the text, with the address behind its words in a column called "Link".
 
     The text has no addresses, so the column would hold what the page prints, such as the
-    site's name. When the words stand on several addresses, it stays as it is.
+    site's name. The link has to say the row's name and nothing else, or several of its values.
+    When that is true for several addresses, the column stays as it is.
     """
     said = [c.value for n, c in row.items() if n not in own]
+
+    def tells(words: str) -> bool:
+        return words == said[0] or len(said) > 1 and all(
+            re.search(rf"(?<!\w){re.escape(v)}(?!\w)", words) for v in said)
+
     found = {c.value: c for g in page.groups for beside in g.rows for k, c in beside.items()
              if " @href" in k and (words := beside.get(k.replace(" @href", "")))
-             and all(v in words.value for v in said)} if own and said else {}
+             and tells(words.value)} if own and said else {}
     return row | dict.fromkeys(own, next(iter(found.values()))) if len(found) == 1 else row
 
 
@@ -169,23 +175,26 @@ def _belongs(row: Row, many: list[Row], page: Page) -> bool:
     return any(all(agree(c.value, r[n].value) for n, c in row.items() if n in r) for r in many)
 
 
-def _key_in(row: Row, key: str) -> str | None:
-    """Where a row has the value of ``key``: there, or in the same two inner elements when a
-    wrapper around them differs, such as for an entry with fewer pictures."""
-    if key in row:
-        return key
+def _places(group: Group, key: str) -> list[str]:
+    """Where a group has the values of ``key``: there, and in the same two inner elements when
+    a wrapper around them differs, such as for an entry with fewer pictures.
+
+    When both stand in one entry, the wrapper tells them apart, such as a price from a stock.
+    """
     inner = key.split(" > ")[-2:]
     if len(inner) < 2 or not all("." in part for part in inner):
-        return None
-    same = [k for k in row if k.split(" > ")[-2:] == inner]
-    return same[0] if len(same) == 1 else None
+        return [key]
+    seen = dict.fromkeys(k for r in group.rows for k in r)  # group.keys leaves out rare ones
+    return [key] + [k for k in seen if k != key and k.split(" > ")[-2:] == inner
+                    and not any(key in r and k in r for r in group.rows)]
 
 
 def _take(group: Group, picked: dict[str, str], names: list[str]) -> list[Row]:
     rows = []
+    places = {n: _places(group, picked[n]) for n in names if n in picked}
     for row in group.rows:
-        out = {n: _whole(key, row) for n in names
-               if n in picked and (key := _key_in(row, picked[n]))}
+        out = {n: _whole(there[0], row) for n, keys in places.items()
+               if len(there := [k for k in keys if k in row]) == 1}
         # A folder's listing starts with the way up, which is not one of its entries.
         if names[0] in out and out[names[0]].value not in ("..", "../", "Parent Directory"):
             rows.append(out)
@@ -269,13 +278,17 @@ async def _choose(job: Job, names: list[str], groups: list[Group]) -> tuple[int,
         if re.search(r"(^|> )th( #\d+)?$", key) and all(
                 _word(r[key].value) == _word(name) for r in groups[part].rows if key in r):
             del picked[name]
+        # Nor is the word beside a number: "likes" stands for the 6.12k above it.
+        elif all(_word(r[key].value) == _word(name) for r in groups[part].rows if key in r):
+            picked[name] = next((k for k in keys[part] if k.startswith(BESIDE)
+                                 and _word(k.removeprefix(BESIDE)) == _word(name)), key)
     # The link in an entry's heading is its name, and not that name with more behind it, such
     # as "http: ^1.7.0 copied to clipboard".
     if (name := picked.get(names[0])) and "@" not in name:
         for key in keys[part]:
             if re.search(r"(^|> )h[1-6]\S* > a[^ ]*$", key) and all(
-                    re.match(re.escape(r[key].value) + r"[^\w\s]", r[name].value)
-                    for r in groups[part].rows if key in r and name in r):
+                    key in r and re.match(re.escape(r[key].value) + r"[^\w\s]", r[name].value)
+                    for r in groups[part].rows if name in r):
                 picked[names[0]] = key
                 break
     # A block has many links. A column called "Link" means the one on the row's own name.

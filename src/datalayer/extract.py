@@ -34,6 +34,7 @@ _ATTRIBUTES = {"a": ("href", "title"), "img": ("alt",), "time": ("datetime",),
 _PIECES = {"span", "sup", "sub", "b", "strong", "small", "em", "i"}
 _BARE_NUMBER = re.compile(r"\d[\d.,]*\s?[kKmMbB]?\+?")
 _LABEL = re.compile(r"[^\W\d_][^\W\d_ ]*(?: [^\W\d_]+)?")
+BESIDE = "number beside > "  # a path and no name, since "2 locations" is not where they are
 _HEADING = re.compile(r"(?:^|> )h[1-6]\b")
 _NEXT_WORDS = {"next", "next page", "older", "older posts", "more", "more results", "›", "»", "→",
                "next ›", "next »", "next →", "next >", ">"}
@@ -116,6 +117,10 @@ def _in_pieces(node: Node) -> str:
     if len(parts) < 2 or _own_text(node) or not all(
             c.tag in _PIECES and _own_text(c) and not _children(c) for c in parts):
         return ""
+    numbers = [c for c in parts if re.search(r"\d", _all_text(c))]
+    if len(numbers) > 1 and not (  # 4.1 and 121 are a rating and its reviews, but 9 and 99 cents
+            len(numbers) == 2 and (numbers[1].tag == "sup" or _all_text(numbers[1])[0] in ".,")):
+        return ""
     whole = _all_text(node)
     return whole if re.fullmatch(r"\D{0,4}\d[\d.,\s]*\D{0,4}", whole) else ""
 
@@ -148,16 +153,17 @@ def _fields(block: Node, base: str) -> dict[str, Cell]:
 
     def walk(node: Node, path: tuple[str, ...], depth: int) -> None:
         name = " > ".join(path[-3:]) or "text"
-        if whole := _in_pieces(node):
-            put(name, whole)
-            return
         if pair := _labelled(node):
-            put(*pair)
+            put(BESIDE + pair[0], pair[1])
         if own := _own_text(node):
             whole = _all_text(node)
             put(name, whole if len(whole) <= MAX_VALUE else own)
+        if amount := _in_pieces(node):
+            put(name, amount)
         for attribute, (value, said) in _attributes(node, base).items():
             put(f"{name} @{attribute}", value, said)
+        if amount:
+            return
         if depth < 12:
             for child in _children(node):
                 walk(child, (*path, _signature(child)), depth + 1)
