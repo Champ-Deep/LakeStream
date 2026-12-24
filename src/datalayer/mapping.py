@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 from src.datalayer import model
@@ -37,6 +39,10 @@ class Job:
     known: dict[str, tuple[str, dict[str, str]]] = field(default_factory=dict)
     # Sites with a page that lists many things, although the task says one for each page.
     listing: set[str] = field(default_factory=set)
+    # What worked on the pages behind the rows: the fact that is each column, for each site.
+    facts: dict[str, dict[str, str]] = field(default_factory=dict)
+    # How often the text of such a page did not have a column, for each site and column.
+    absent: Counter[tuple[str, str]] = field(default_factory=Counter)
 
     @property
     def names(self) -> list[str]:
@@ -423,6 +429,54 @@ async def _one(job: Job, page: Page, text: str) -> tuple[list[Row], str]:
             raise NeedsModelError
         return [], found_in
     return [row], found_in
+
+
+def own_page(row: Row, first: str, page: Page) -> str | None:
+    """Where the row's name leads, when it leads to one place."""
+    if first not in row:
+        return None
+    found = _linked({first: row[first]} | row, [""], page).get("") or _linked(
+        {first: row[first]}, [""], page).get("")
+    return found.value if found else None
+
+
+async def more_of(job: Job, site: str, name: str, names: Iterable[str], page: Page,
+                  text: str) -> Row | None:
+    """The columns ``names`` from the page behind a row, or None when it is about another thing.
+
+    Pages of one site are alike, so what the model said about the first ones holds for the rest.
+    """
+    said = Cell(name, name)
+    if not any(same_thing(said, c) for c in _subjects(page)) and _alike_text(
+            name) not in _alike_text(text):
+        return None
+    row: Row = {}
+    facts: Row = {}
+    for group in page.one:
+        facts |= {k: c for k, c in group.rows[0].items() if k not in facts}
+        row |= {n: group.rows[0][k] for n, k in by_name(
+            [n for n in names if n not in row], group).items()}
+    known = job.facts.setdefault(site, {})
+    row |= {n: facts[known[n]] for n in names if n not in row and known.get(n) in facts}
+    missing = [n for n in names if n not in row]
+    if not missing or not model.configured():
+        return row
+    if facts and (ask := [n for n in missing if n not in known]):
+        picked = (await _choose(job, ask, [Group("facts", [facts])]))[1]
+        keys = list(picked.values())
+        picked = {n: k for i, (n, k) in enumerate(picked.items()) if k not in keys[:i]}
+        known |= picked
+        row |= {n: facts[k] for n, k in picked.items()}
+    missing = [n for n in missing if n not in row and job.absent[site, n] < MANY]
+    if missing:
+        for more in await _read_text(job, missing, text, alone=True):
+            row = _full(more, page) | row
+        job.absent.update((site, n) for n in missing if n not in row)
+    return row
+
+
+def _alike_text(text: str) -> str:
+    return " ".join(re.findall(r"\w+", text.lower()))
 
 
 async def rows_of(job: Job, site: str, page: Page, text: str,

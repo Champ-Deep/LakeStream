@@ -133,6 +133,7 @@ class _Run:
             dataset["task"], dataset["columns"], dataset["one_row_per_page"])
         self.limit: str | None = dataset["limit_reached"]
         self.sites: dict[str, asyncio.Lock] = {}
+        self.leads_to: dict[int, str] = {}  # the page behind a row that is not stored yet
         self.no_script: set[str] = set()  # sites where a browser saw no more in the empty columns
 
     async def all_pages(self) -> str | None:
@@ -144,18 +145,24 @@ class _Run:
         end = loop.time() + max(MAX_SECONDS - self.dataset["age"], 0)
         running: dict[asyncio.Task[None], int] = {}
         try:
-            while self.limit != "rows":
+            opened = False
+            while self.limit != "rows" or self.dataset["open_rows"]:
                 if loop.time() >= end:
                     self.limit = "time"
                     break
                 waiting = await pool.fetch(
                     "SELECT * FROM dataset_pages WHERE dataset_id = $1 AND status = 'waiting' "
-                    "AND NOT id = ANY($2::bigint[]) ORDER BY id LIMIT $3",
-                    self.id, list(running.values()), PAGES_AT_ONCE - len(running))
+                    "AND NOT id = ANY($2::bigint[]) AND (found_by = 'row' OR NOT $4) "
+                    "ORDER BY id LIMIT $3",
+                    self.id, list(running.values()), PAGES_AT_ONCE - len(running),
+                    self.limit == "rows")
                 for page in waiting:
                     running[asyncio.create_task(self._page(page))] = page["id"]
                 if not running:
-                    break
+                    if opened or not await self._open_rows():
+                        break
+                    opened = True
+                    continue
                 done, _ = await asyncio.wait(
                     running, timeout=max(end - loop.time(), 0),
                     return_when=asyncio.FIRST_COMPLETED)
@@ -197,9 +204,32 @@ class _Run:
             return None
         return "search_unavailable" if failed else "nothing_found"
 
+    async def _open_rows(self) -> bool:
+        """Put the pages behind the rows in line, once the lists are read."""
+        if not self.dataset["open_rows"]:
+            return False
+        async with (await get_pool()).acquire() as conn, conn.transaction():
+            known = {p["url_hash"] for p in await conn.fetch(
+                "SELECT url_hash FROM dataset_pages WHERE dataset_id = $1", self.id)}
+            urls = {datasets.url_hash(r["own_page"]): r["own_page"] for r in await conn.fetch(
+                "SELECT own_page FROM dataset_rows WHERE dataset_id = $1 "
+                "AND own_page IS NOT NULL ORDER BY id DESC", self.id)}
+            waiting = [u for h, u in reversed(urls.items()) if h not in known]
+            room = max(self.dataset["max_pages"] - len(known), 0)
+            if len(waiting) > room and not self.limit:
+                self.limit = "row_pages"
+                await conn.execute(
+                    "UPDATE datasets SET limit_reached = $2 WHERE id = $1", self.id, self.limit)
+            await datasets.add_pages(conn, self.id, waiting[:room], "row")
+        return True
+
     async def _page(self, page: Any) -> None:
         site = urlsplit(page["url"]).netloc
         async with self.sites.setdefault(site, asyncio.Lock()):
+            if page["found_by"] == "row":
+                await self._fill(page, site)
+                await asyncio.sleep(SITE_PAUSE)
+                return
             try:
                 seen, rows, found_in, next_url = await self._read(page, site)
             except _AWAY:
@@ -211,30 +241,37 @@ class _Run:
             await self._store(page["id"], seen, rows, found_in, next_url)
             await asyncio.sleep(SITE_PAUSE)
 
-    async def _read(
-        self, waiting: Any, site: str,
-    ) -> tuple[dict[str, Any], list[mapping.Row], str, str | None]:
-        url = waiting["url"]
+    async def _load(
+        self, url: str, site: str, names: list[str],
+    ) -> tuple[dict[str, Any], extract.Page | None]:
         try:
             await ensure_safe_url(url)
         except ResolveError:
             pass  # the fetch says unreachable
         except (UnsafeURLError, ValueError):
-            return {"source": None, "problem": "not_public"}, [], "", None
+            return {"source": None, "problem": "not_public"}, None
         seen = await service.read_and_count(url, PAGE_SECONDS)
         if seen["problem"] and not (seen["problem"] == "no_text" and seen["html"]):
-            return seen, [], "", None
+            return seen, None
         page = await asyncio.to_thread(extract.read, seen["html"], url)
         if seen["source"] == "direct" and site not in self.no_script and (
-                empty := mapping.awaited(self.job.names, page)):
+                empty := mapping.awaited(names, page)):
             await asyncio.sleep(SITE_PAUSE)
             again = await service.read_and_count(url, PAGE_SECONDS, browser=True)
             if not again["problem"]:
                 full = await asyncio.to_thread(extract.read, again["html"], url)
-                if mapping.awaited(self.job.names, full) < empty and full.groups:
+                if mapping.awaited(names, full) < empty and full.groups:
                     seen, page = again, full
                 else:
                     self.no_script.add(site)
+        return seen, page
+
+    async def _read(
+        self, waiting: Any, site: str,
+    ) -> tuple[dict[str, Any], list[mapping.Row], str, str | None]:
+        seen, page = await self._load(waiting["url"], site, self.job.names)
+        if page is None:
+            return seen, [], "", None
         try:
             rows, found_in = await mapping.rows_of(
                 self.job, site, page, seen["text"] or "",
@@ -243,8 +280,65 @@ class _Run:
             return seen | {"problem": "needs_model"}, [], "", None
         except model.ModelError:
             return seen | {"problem": "model_failed"}, [], "", None
+        if self.dataset["open_rows"]:
+            await asyncio.to_thread(self._own_pages, rows, page)
         return (seen | {"problem": None if rows else "no_rows"}, rows, found_in,
                 page.next_url if rows else None)
+
+    def _own_pages(self, rows: list[mapping.Row], page: extract.Page) -> None:
+        for row in rows:
+            if len(row) < len(self.job.names) and (
+                    at := mapping.own_page(row, self.job.names[0], page)):
+                with contextlib.suppress(ValueError):
+                    self.leads_to[id(row)] = service.normalise_url(clean(at))
+
+    async def _fill(self, page: Any, site: str) -> None:
+        """Read the page behind a row and fill what the row does not have yet."""
+        pool = await get_pool()
+        rows = [r for r in await pool.fetch(
+            "SELECT id, cells, own_page FROM dataset_rows WHERE dataset_id = $1 "
+            "AND own_page IS NOT NULL ORDER BY id", self.id)
+            if datasets.url_hash(r["own_page"]) == page["url_hash"]]
+        first = self.job.names[0]
+        names = [n for n in self.job.names if any(not r["cells"].get(n) for r in rows)]
+        found: mapping.Row | None = {}
+        try:
+            seen, read = await self._load(page["url"], site, names)
+            if read is not None:
+                found = await mapping.more_of(
+                    self.job, site, rows[0]["cells"][first]["value"], names, read,
+                    seen["text"] or "")
+                seen |= {"problem": "other_page" if found is None else
+                         None if found else "no_rows"}
+        except _AWAY:
+            raise
+        except model.ModelError:
+            seen = {"source": seen["source"], "problem": "model_failed"}
+        except Exception as e:  # one odd page must not cost the others
+            log.warning("data_layer_page_unreadable", site=site, error=type(e).__name__)
+            seen = {"source": None, "problem": "unreadable"}
+        async with pool.acquire() as conn, conn.transaction():
+            if not await self._still_ours(conn):
+                return
+            for row in rows if found else []:
+                cells = {n: c or (clean({"value": found[n].value, "quote": found[n].quote,
+                                         "source_url": page["url"]}) if n in found else None)
+                         for n, c in row["cells"].items()}
+                await conn.execute(
+                    "UPDATE dataset_rows SET cells = $2 WHERE id = $1", row["id"], cells)
+            await self._ended(conn, page["id"], seen, 0)
+
+    async def _still_ours(self, conn: Any) -> bool:
+        """Stops a run that was cancelled or replaced from storing anything more."""
+        return bool(await conn.fetchval(
+            "SELECT true FROM datasets WHERE id = $1 AND status = 'running' "
+            "AND attempts = $2 FOR UPDATE", self.id, self.dataset["attempts"]))
+
+    async def _ended(self, conn: Any, page_id: int, seen: dict[str, Any], rows: int) -> None:
+        await conn.execute(
+            "UPDATE dataset_pages SET status = $2, problem = $3, source = $4, rows = $5, "
+            "read_at = now() WHERE id = $1", page_id,
+            "failed" if seen["problem"] else "read", seen["problem"], seen["source"], rows)
 
     async def _store(
         self, page_id: int, seen: dict[str, Any], rows: list[mapping.Row], found_in: str,
@@ -252,10 +346,7 @@ class _Run:
     ) -> None:
         data = self.dataset
         async with (await get_pool()).acquire() as conn, conn.transaction():
-            # Also stops a run that was cancelled or replaced from storing anything more.
-            if not await conn.fetchval(
-                    "SELECT true FROM datasets WHERE id = $1 AND status = 'running' "
-                    "AND attempts = $2 FOR UPDATE", self.id, data["attempts"]):
+            if not await self._still_ours(conn):
                 return
             room = data["max_rows"] - await conn.fetchval(
                 "SELECT count(*) FROM dataset_rows WHERE dataset_id = $1", self.id)
@@ -265,21 +356,25 @@ class _Run:
                     break
                 cells = clean({n: {"value": row[n].value, "quote": row[n].quote}
                                if n in row else None for n in self.job.names})
-                same = key_hash(json.dumps([c and c["value"] for c in cells.values()]))
+                at = self.leads_to.pop(id(row), None)
+                # Two entries that look the same but lead to different pages are two things.
+                same = key_hash(json.dumps(
+                    [c and c["value"] for c in cells.values()] + ([at] if at else [])))
                 if await conn.fetchval(
-                        "INSERT INTO dataset_rows (dataset_id, page_id, cells, found_in, row_hash) "
-                        "VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING RETURNING id",
-                        self.id, page_id, cells, found_in, same):
+                        "INSERT INTO dataset_rows (dataset_id, page_id, cells, found_in, row_hash, "
+                        "own_page) VALUES ($1, $2, $3, $4, $5, $6) "
+                        "ON CONFLICT DO NOTHING RETURNING id",
+                        self.id, page_id, cells, found_in, same, at):
                     added += 1
             if added >= room:
                 self.limit = "rows"
-            await conn.execute(
-                "UPDATE dataset_pages SET status = $2, problem = $3, source = $4, rows = $5, "
-                "read_at = now() WHERE id = $1", page_id,
-                "failed" if seen["problem"] else "read", seen["problem"], seen["source"], added)
+            await self._ended(conn, page_id, seen, added)
             if next_url and data["follow_pages"] and added:
+                # A full row is worth more than another row with gaps, so its page has a place.
                 count = await conn.fetchval(
-                    "SELECT count(*) FROM dataset_pages WHERE dataset_id = $1", self.id)
+                    "SELECT (SELECT count(*) FROM dataset_pages WHERE dataset_id = $1) + "
+                    "(SELECT count(DISTINCT own_page) FROM dataset_rows WHERE dataset_id = $1)",
+                    self.id)
                 if count < data["max_pages"]:
                     await datasets.add_pages(
                         conn, self.id, [service.normalise_url(clean(next_url))], "next_page")
