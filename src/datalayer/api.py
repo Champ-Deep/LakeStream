@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.exceptions import HTTPException
 
 from src.config.settings import get_settings
-from src.datalayer import datasets, health, lookups, service, webhooks
+from src.datalayer import datasets, health, lookups, service, watches, webhooks
 from src.datalayer.db import NotConfiguredError, get_pool, write_audit
 from src.datalayer.errors import ApiError
 from src.datalayer.keys import Key, find_key
@@ -64,7 +64,8 @@ def _name_request(request: Request) -> None:
 
 
 def _check_size(request: Request) -> None:
-    length = request.headers.get("content-length", "")
+    # Over HTTP/1.1 a request with neither header has no body.
+    length = request.headers.get("content-length", "0")
     if not length.isdigit() or "transfer-encoding" in request.headers:
         raise ApiError("invalid_request", "A Content-Length header is required")
     if int(length) > MAX_BODY:
@@ -356,6 +357,69 @@ async def cancel_dataset(
 ) -> dict[str, Any]:
     idempotency_key_of(idempotency_key)  # a repeat finds it cancelled and changes nothing
     return await datasets.cancel(key, id, request.state.request_id)
+
+
+class Watch(Body):
+    every: Literal["day", "week", "month"] = "week"
+
+
+@v1.post("/datasets/{id}/watch", operation_id="watchDataset")
+async def watch_dataset(
+    id: str, body: Watch, request: Request,
+    key: Annotated[Key, Depends(Scope("datasets:write"))],
+    idempotency_key: Annotated[str | None, Header()] = None,
+) -> dict[str, Any]:
+    idempotency_key_of(idempotency_key)  # a repeat finds it watched and changes nothing
+    return await watches.start(key, id, body.every, request.state.request_id)
+
+
+@v1.get("/datasets/{id}/watch", operation_id="getWatch")
+async def get_watch(
+    id: str, key: Annotated[Key, Depends(Scope("datasets:read"))],
+) -> dict[str, Any]:
+    return await watches.get(key, id)
+
+
+@v1.get("/datasets/{id}/watch/rows", operation_id="listWatchRows")
+async def list_watch_rows(
+    id: str, key: Annotated[Key, Depends(Scope("datasets:read"))],
+    limit: Limit = 50, cursor: Cursor = "",
+) -> dict[str, Any]:
+    return await watches.rows(key, id, limit, cursor)
+
+
+@v1.get("/datasets/{id}/watch/changes", operation_id="listWatchChanges")
+async def list_watch_changes(
+    id: str, key: Annotated[Key, Depends(Scope("datasets:read"))],
+    limit: Limit = 50, cursor: Cursor = "",
+) -> dict[str, Any]:
+    return await watches.changes(key, id, limit, cursor)
+
+
+@v1.get("/datasets/{id}/watch/checks", operation_id="listWatchChecks")
+async def list_watch_checks(
+    id: str, key: Annotated[Key, Depends(Scope("datasets:read"))],
+    limit: Limit = 50, cursor: Cursor = "",
+) -> dict[str, Any]:
+    return await watches.checks(key, id, limit, cursor)
+
+
+@v1.post("/datasets/{id}/watch/check", operation_id="checkWatchNow")
+async def check_watch_now(
+    id: str, key: Annotated[Key, Depends(Scope("datasets:write"))],
+    idempotency_key: Annotated[str | None, Header()] = None,
+) -> dict[str, Any]:
+    idempotency_key_of(idempotency_key)  # a repeat finds the check due or under way
+    return await watches.check_now(key, id)
+
+
+@v1.post("/datasets/{id}/watch/stop", operation_id="stopWatch")
+async def stop_watch(
+    id: str, request: Request, key: Annotated[Key, Depends(Scope("datasets:write"))],
+    idempotency_key: Annotated[str | None, Header()] = None,
+) -> dict[str, Any]:
+    idempotency_key_of(idempotency_key)  # a repeat finds it stopped and changes nothing
+    return await watches.stop(key, id, request.state.request_id)
 
 
 class RecordReport(Body):

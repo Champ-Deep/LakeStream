@@ -12,6 +12,7 @@
   const addressesIn = (text) => [...new Set((text.match(/https?:\/\/[^\s<>"]+/gi) ?? [])
     .map((url) => url.replace(/[.,;:!?)\]}']+$/, '')))].filter((url) => URL.canParse(url));
   const words = { count, day, when, host, statusWord };
+  const EVERY = { day: 'every day', week: 'every week', month: 'every month' };
 
   const PAGE_PROBLEMS = {
     not_found: 'The page does not exist any more',
@@ -45,7 +46,7 @@
 
   document.addEventListener('alpine:init', () => {
     Alpine.data('collectNew', () => ({
-      ...words,
+      ...words, every: EVERY,
       task: '', plan: null, planning: false, starting: false, error: null,
       list: [], listError: null, keys: 0, sent: { body: '', id: '' },
       examples: [
@@ -146,30 +147,39 @@
     }));
 
     Alpine.data('collectOne', (id) => ({
-      ...words,
+      ...words, every: EVERY, asking: false, changes: null, moreChanges: null,
       id, data: null, rows: [], pages: [], cursor: '', error: null, stopping: false,
       tab: 'rows', find: '', sort: { name: null, down: false }, room: 100, cell: null, from: null, waits: 0,
 
       init() {
         this.load();
-        document.addEventListener('visibilitychange', () => { if (!document.hidden && this.going()) this.load(); });
+        document.addEventListener('visibilitychange', () => { if (!document.hidden && this.busy()) this.load(); });
       },
       going() { return isOpen(this.data?.status); },
+      total() { return this.data?.watch?.rows ?? this.data?.rows ?? 0; },
+      busy() { return this.going() || this.data?.watch?.checking; },
       async load() {
         clearTimeout(this.timer);
         if (this.loading) return;
         this.loading = true;
         try {
+          const before = this.data?.watch;
           this.data = await ask(`/${id}`);
+          // A check that ended can have changed any row.
+          if (before?.checking && !this.data.watch?.checking) await this.fresh();
           await this.loadRows();
           if (this.tab === 'pages' || this.going()) this.pages = (await ask(`/${id}/pages`)).data;
           this.error = null;
         } catch (e) { this.error = e.message; }
         this.loading = false;
         // Often at first, then more slowly. Not at all while nobody looks.
-        if ((this.going() || this.error) && !document.hidden) {
+        if ((this.busy() || this.error) && !document.hidden) {
           this.timer = setTimeout(() => this.load(), Math.min(4_000 + 500 * this.waits++, 12_000));
         }
+      },
+      async fresh() {
+        [this.rows, this.cursor, this.changes] = [[], '', null];
+        if (this.tab === 'changes') await this.loadChanges();
       },
       async loadRows() {
         const known = new Set(this.rows.map((row) => row.id));
@@ -189,6 +199,7 @@
       note() {
         const c = this.data;
         if (!c) return '';
+        if (c.watch && c.status === 'expired') return '';
         if (c.status === 'expired') return 'The rows were erased 30 days after it finished. Start it again to get fresh ones.';
         if (c.status === 'cancelled') return c.rows ? 'You stopped it. The rows it had found are kept.' : 'You stopped it before it found any rows.';
         if (c.problem === 'search_unavailable') return 'The web search did not answer. Give the pages yourself, or try again later.';
@@ -206,8 +217,52 @@
         try { this.data = await ask(`/${id}/stop`, {}); await this.loadRows(); } catch (e) { this.error = e.message; }
         this.stopping = false;
       },
+      /** ``path``: watch, watch/check or watch/stop. */
+      async setWatch(path, body = {}) {
+        if (this.asking) return;
+        this.asking = true;
+        this.error = null;
+        try {
+          this.data = await ask(`/${id}/${path}`, body);
+          this.waits = 0;
+          await this.load();
+        } catch (e) { this.error = e.message; }
+        this.asking = false;
+      },
+      watched() { return this.data?.watch?.status === 'active'; },
+      /** What the last check found, in one sentence. */
+      lastCheck() {
+        const { checking, last_check: last, problem } = this.data?.watch ?? {};
+        if (checking) return 'Reading the pages again now.';
+        if (problem === 'no_rows') return 'It stopped by itself: five checks in a row found no rows. The site may have changed or closed.';
+        if (problem) return 'It stopped by itself because this server lost its access. Tell your admin.';
+        if (!last) return '';
+        if (last.problem) return `The check on ${when(last.at)} found no rows, so nothing was compared.`;
+        const parts = [['added', 'new'], ['changed', 'changed'], ['gone', 'gone']]
+          .filter(([kind]) => last[kind]).map(([kind, word]) => `${last[kind].toLocaleString('en')} ${word}`);
+        const missed = last.unconfirmed ? ` ${count(last.unconfirmed, 'row')} did not show up but may still be there.` : '';
+        return `Last checked on ${when(last.at)}: ${parts.join(', ') || 'nothing changed'}.${missed}`;
+      },
+      async loadChanges(cursor = '') {
+        const got = await ask(`/${id}/changes?cursor=${encodeURIComponent(cursor)}`);
+        this.changes = [...(cursor ? this.changes : []), ...got.data];
+        this.moreChanges = got.next_cursor;
+      },
+      changeWord: (kind) => ({ added: 'New', changed: 'Changed', gone: 'Gone' })[kind],
+      changeName(change) {
+        const cells = change.after ?? change.before;
+        const keys = this.data.watch?.key_columns ?? [];
+        return (keys.length ? keys : this.names().slice(0, 1)).map((name) => cells[name]?.value).filter(Boolean).join(', ') || 'No name';
+      },
+      /** The columns to show under a change: the changed ones, or what else is known of the row. */
+      changeColumns(change) {
+        if (change.kind === 'changed') return change.columns;
+        const cells = change.after ?? change.before;
+        return this.names().filter((name) => cells[name] && !this.data.watch?.key_columns.includes(name)).slice(0, 4);
+      },
       async show(tab) {
         this.tab = tab;
+        if (tab === 'changes' && !this.changes) try { await this.loadChanges(); } catch (e) { this.error = e.message; }
         if (tab === 'pages') try { this.pages = (await ask(`/${id}/pages`)).data; } catch (e) { this.error = e.message; }
       },
       pageWord(page) {

@@ -19,7 +19,7 @@ import asyncpg
 import structlog
 
 from src.config.settings import get_settings
-from src.datalayer import datasets, extract, mapping, model, service
+from src.datalayer import datasets, extract, mapping, model, service, watches
 from src.datalayer.cache import clean, key_hash
 from src.datalayer.db import get_pool
 from src.datalayer.errors import ApiError
@@ -30,6 +30,7 @@ log = structlog.get_logger()
 LEASE = "2 minutes"
 RENEW_SECONDS = 30
 IDLE_SECONDS = 2
+WATCH_SECONDS = 5
 MAX_ATTEMPTS = 3
 MAX_SECONDS = 2 * 60 * 60
 PAGE_SECONDS = 240  # longer than for one page on request: nobody is waiting on the line
@@ -45,7 +46,17 @@ async def work() -> None:
         if not model.configured():
             log.warning("data_layer_has_no_model", hint="Set DATA_LAYER_MODEL_URL. Without it "
                         "nothing can be planned and most pages give no rows.")
-        await asyncio.gather(*(_worker() for _ in range(get_settings().data_layer_dataset_runs)))
+        await asyncio.gather(
+            _watcher(), *(_worker() for _ in range(get_settings().data_layer_dataset_runs)))
+
+
+async def _watcher() -> None:
+    while True:
+        try:
+            await watches.tick()
+        except Exception as e:  # the database may be away
+            log.warning("data_layer_watches_failed", error=type(e).__name__)
+        await asyncio.sleep(WATCH_SECONDS)
 
 
 async def _worker() -> None:

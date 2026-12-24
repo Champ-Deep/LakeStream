@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Collect - LakeStream{% endblock %}
 {% block content %}
-<script src="/static/js/collect.js?v=1"></script>
+<script src="/static/js/collect.js?v=2"></script>
 {% if not ready %}
 <h1 class="text-2xl font-bold tracking-tight sm:text-3xl">Collecting is not set up yet</h1>
 <p class="mt-3 max-w-[70ch] text-slate-500 dark:text-gray-400">An admin has to connect this server to its data layer first. The guide for the server says how. You can still scrape a site from the dashboard.</p>
@@ -121,10 +121,10 @@
     <h2 id="earlier" class="text-lg font-semibold">Collections</h2>
     <ul class="mt-3 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white dark:divide-gray-800 dark:border-gray-700 dark:bg-gray-900">
       <template x-for="c in list" :key="c.id">
-        <li><a :href="`/collect/${c.id}`" class="grid gap-x-6 gap-y-1 px-4 py-4 transition hover:bg-slate-50 dark:hover:bg-gray-800 sm:grid-cols-[minmax(0,1fr)_7rem_14rem_7rem] sm:items-center">
+        <li><a :href="`/collect/${c.id}`" class="grid gap-x-6 gap-y-1 px-4 py-4 transition hover:bg-slate-50 dark:hover:bg-gray-800 sm:grid-cols-[minmax(0,1fr)_11rem_14rem_7rem] sm:items-center">
           <span class="min-w-0"><span class="block truncate text-sm font-semibold" x-text="c.name"></span>
             <span class="block truncate text-sm text-slate-500 dark:text-gray-400" x-text="c.by ? `${c.by}: ${c.task}` : c.task"></span></span>
-          <span class="collect-status" :data-status="c.status" x-text="statusWord(c.status)"></span>
+          <span class="collect-status" :data-status="c.status" x-text="c.watched ? `Checked ${every[c.watched]}` : statusWord(c.status)"></span>
           <span class="text-sm tabular-nums text-slate-500 dark:text-gray-400" x-text="c.rows == null ? '' : `${count(c.rows, 'row')} from ${count(c.pages_read, 'page')}`"></span>
           <time class="text-sm text-slate-500 dark:text-gray-400 sm:text-right" :datetime="c.created_at" x-text="day(c.created_at)"></time>
         </a></li>

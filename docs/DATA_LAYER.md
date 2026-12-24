@@ -96,6 +96,30 @@ product, 2 running at once (`DATA_LAYER_DATASET_RUNS`), one page at a time for e
 pause of a second. When the service restarts, a dataset goes on where it was. Rows and pages
 are erased 30 days after a dataset ended.
 
+**Watch a dataset.** The pages that gave rows can be read again every day, week or month:
+
+```bash
+curl -X POST "localhost:8090/api/v1/datasets/$ID/watch" -H "Authorization: Bearer $KEY" \
+  -H "Idempotency-Key: watch-1" -H "Content-Type: application/json" -d '{"every": "week"}'
+curl "localhost:8090/api/v1/datasets/$ID/watch/changes" -H "Authorization: Bearer $KEY"
+```
+
+`/watch/changes` lists new, changed and gone rows with their values before and after, `/watch/rows`
+the rows as last seen, and `/watch/checks` what each check found. `POST /watch/check` checks at once
+and `POST /watch/stop` ends it. What to expect:
+
+- It reads the pages again but runs no new web search, so a page that did not exist then is missed.
+- A row counts as gone only when its site was read to the end. Otherwise, for example when the
+  dataset stops at its limit of pages, the row is counted as `unconfirmed` and stays. For a list that
+  should show every row that goes, set the limits high enough to reach its end.
+- When a model read the row, or over half of a site's rows are missing at once, the row has to be
+  missing twice before it counts as gone.
+- A value that is not found this time keeps its last one, and that is no change.
+- Five checks in a row without any row stop the watch, with `problem: no_rows`.
+- One product has at most 100 active. Changes and gone rows are erased after 90 days, and everything
+  of a watch 30 days after it stopped. The latest rows stay for as long as it is active.
+- Nothing is sent to anybody: ask for the changes when you want them.
+
 **The Collect screen.** LakeStream's own web app does all this without code: a task, a plan to
 check, and a table where each value opens the words it came from. The web app and the data layer
 are two services, so give the web app its own key and address in its `.env`, then restart it:
@@ -111,7 +135,7 @@ docker compose --env-file .env.datalayer -f docker-compose.datalayer.yml exec ap
 | `DATA_LAYER_KEY` | The key from above |
 
 Everybody in the web app shares this key. Each person sees their own collections, administrators
-see all, and one person has at most 5 open at once. With many people watching at the same time,
+see all, and one person has at most 5 open at once and 10 kept up to date. With many people watching at the same time,
 raise `DATA_LAYER_RATE_LIMIT`: over it, screens show their last numbers a little longer.
 
 ## Paid lookups

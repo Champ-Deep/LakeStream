@@ -19,6 +19,7 @@ from src.config.settings import get_settings
 
 log = structlog.get_logger()
 
+WATCHED_FOR_EACH = 10  # of the 100 the data layer watches for this whole app
 OPEN_FOR_EACH = 5  # of the 20 the data layer keeps open for this whole app
 LISTED = 50
 PART = 200  # the most rows the data layer gives at once
@@ -113,23 +114,7 @@ async def start(
 ) -> UUID:
     """Start a dataset and note whose it is. The same request again gives the same one."""
     async with pool.acquire() as conn, conn.transaction():
-        # One at a time for each person, so that many requests at once count each other.
-        await conn.execute(
-            "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", f"collect:{user_id}"
-        )
-        mine = {
-            str(r["dataset_id"])
-            for r in await conn.fetch(
-                "SELECT dataset_id FROM collections WHERE user_id = $1 "
-                "ORDER BY created_at DESC LIMIT 200",
-                user_id,
-            )
-        }
-        going = [
-            d
-            for d in (await _ask("GET", "/datasets", params={"limit": 200}))["data"]
-            if d["id"] in mine and d["status"] in ("queued", "running")
-        ]
+        going = [d for d in await _of(conn, user_id) if d["status"] in ("queued", "running")]
         if len(going) >= OPEN_FOR_EACH:
             raise CollectError(
                 429,
@@ -148,6 +133,23 @@ async def start(
             dataset["task"],
         )
     return dataset_id
+
+
+async def _of(conn: Any, user_id: UUID) -> list[dict[str, Any]]:
+    """A person's datasets, one request at a time, so that many at once count each other."""
+    await conn.execute(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", f"collect:{user_id}"
+    )
+    mine = {
+        str(r["dataset_id"])
+        for r in await conn.fetch("SELECT dataset_id FROM collections WHERE user_id = $1", user_id)
+    }
+    found, cursor = [], ""
+    while cursor is not None:
+        got = await _ask("GET", "/datasets", params={"limit": 200, "cursor": cursor})
+        found += [d for d in got["data"] if d["id"] in mine]
+        cursor = got.get("next_cursor")
+    return found
 
 
 async def _own(pool: Pool, user_id: UUID | None, dataset_id: UUID) -> None:
@@ -184,14 +186,27 @@ async def list_own(pool: Pool, user_id: UUID | None) -> list[dict[str, Any]]:
                 "status": dataset.get("status"),
                 "rows": dataset.get("rows"),
                 "pages_read": dataset.get("pages_read"),
+                "watched": dataset.get("watched"),
             }
         )
     return listed
 
 
 async def get(pool: Pool, user_id: UUID | None, dataset_id: UUID) -> dict[str, Any]:
+    """The dataset, with ``watch`` when it is read again, or was until a short time ago."""
     await _own(pool, user_id, dataset_id)
-    return await _look(f"/datasets/{dataset_id}")
+    dataset = await _look(f"/datasets/{dataset_id}")
+    ended = dataset["status"] not in ("queued", "running")
+    return {**dataset, "watch": await _watch(dataset_id) if ended else None}
+
+
+async def _watch(dataset_id: UUID) -> dict[str, Any] | None:
+    try:
+        return await _look(f"/datasets/{dataset_id}/watch")
+    except CollectError as e:
+        if e.status == 404:
+            return None
+        raise
 
 
 async def part(
@@ -201,15 +216,57 @@ async def part(
     what: str,
     cursor: str,
 ) -> dict[str, Any]:
-    """Some of its ``rows`` or ``pages``."""
+    """Some of its ``rows``, ``pages`` or ``changes``. The rows of a watched one are the latest."""
     await _own(pool, user_id, dataset_id)
+    if what == "changes" or what == "rows" and await _watch(dataset_id):
+        what = f"watch/{what}"
     return await _look(f"/datasets/{dataset_id}/{what}", {"limit": PART, "cursor": cursor})
 
 
-async def stop(pool: Pool, user_id: UUID | None, dataset_id: UUID) -> dict[str, Any]:
+async def _change(
+    pool: Pool, user_id: UUID | None, dataset_id: UUID, path: str, key: str, body: Any = None
+) -> dict[str, Any]:
     await _own(pool, user_id, dataset_id)
-    _seen.pop(f"/datasets/{dataset_id}?None", None)
-    return await _ask("POST", f"/datasets/{dataset_id}/cancel", key="stop")
+    try:
+        await _ask("POST", f"/datasets/{dataset_id}/{path}", body=body, key=key)
+    finally:  # what was seen of it before is old now
+        for name in [n for n in _seen if n.startswith((f"/datasets/{dataset_id}", "/datasets?"))]:
+            del _seen[name]
+    return await get(pool, user_id, dataset_id)
+
+
+async def stop(pool: Pool, user_id: UUID | None, dataset_id: UUID) -> dict[str, Any]:
+    return await _change(pool, user_id, dataset_id, "cancel", "stop")
+
+
+async def watch(
+    pool: Pool, user_id: UUID | None, dataset_id: UUID, every: str
+) -> dict[str, Any]:
+    """Read it again every day, week or month. The limit is its owner's, also for an admin."""
+    await _own(pool, user_id, dataset_id)
+    async with pool.acquire() as conn, conn.transaction():
+        owner = await conn.fetchval(
+            "SELECT user_id FROM collections WHERE dataset_id = $1", dataset_id
+        )
+        others = [
+            d for d in await _of(conn, owner) if d.get("watched") and d["id"] != str(dataset_id)
+        ]
+        if len(others) >= WATCHED_FOR_EACH:
+            raise CollectError(
+                429,
+                f"{WATCHED_FOR_EACH} collections are kept up to date already. "
+                "Stop one, then start this.",
+            )
+        await _change(pool, user_id, dataset_id, "watch", "watch", {"every": every})
+    return await get(pool, user_id, dataset_id)
+
+
+async def check(pool: Pool, user_id: UUID | None, dataset_id: UUID) -> dict[str, Any]:
+    return await _change(pool, user_id, dataset_id, "watch/check", "check")
+
+
+async def unwatch(pool: Pool, user_id: UUID | None, dataset_id: UUID) -> dict[str, Any]:
+    return await _change(pool, user_id, dataset_id, "watch/stop", "stop")
 
 
 async def all_rows(
