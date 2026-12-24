@@ -27,6 +27,7 @@ _LOOK_AGAIN = 3.0  # seconds, so that many open screens do not use up the key's 
 _PLAN_SECONDS = 180
 
 _seen: dict[str, tuple[float, Any]] = {}
+_started: dict[tuple[UUID, UUID], UUID] = {}  # the last requests, for one that is sent again
 
 
 class CollectError(Exception):
@@ -118,6 +119,8 @@ async def start(
     asked: dict[str, Any],
 ) -> UUID:
     """Start a dataset and note whose it is. The same request again gives the same one."""
+    if before := _started.get((user_id, request_id)):
+        return before  # its answer got lost, so it does not count against the limit
     async with pool.acquire() as conn, conn.transaction():
         going = [d for d in await _of(conn, user_id) if d["status"] in ("queued", "running")]
         if len(going) >= OPEN_FOR_EACH:
@@ -137,6 +140,9 @@ async def start(
             dataset["name"],
             dataset["task"],
         )
+    _started[user_id, request_id] = dataset_id
+    while len(_started) > 1_000:
+        del _started[next(iter(_started))]
     return dataset_id
 
 
@@ -272,6 +278,20 @@ async def check(pool: Pool, user_id: UUID | None, dataset_id: UUID) -> dict[str,
 
 async def unwatch(pool: Pool, user_id: UUID | None, dataset_id: UUID) -> dict[str, Any]:
     return await _change(pool, user_id, dataset_id, "watch/stop", "stop")
+
+
+async def stop_all(pool: Pool, user_id: UUID) -> None:
+    """End what still runs for a person who leaves. Nobody could see or stop it later."""
+    async with pool.acquire() as conn, conn.transaction():
+        mine = await _of(conn, user_id)
+    for one in mine:
+        for open_, path in ((one["status"] in ("queued", "running"), "cancel"),
+                            (one.get("watched"), "watch/stop")):
+            if open_:
+                try:
+                    await _ask("POST", f"/datasets/{one['id']}/{path}", key="leave")
+                except CollectError as e:  # it can have ended by itself
+                    log.warning("collect_not_stopped", dataset=one["id"], status=e.status)
 
 
 async def all_rows(

@@ -184,9 +184,16 @@ async def test_the_same_request_twice_is_one_collection(ann, layer):
     assert len((await ann.http.get("/api/collections")).json()["collections"]) == 1
 
 
-async def test_a_person_has_a_few_open_at_once_and_others_are_not_held_up(pool, ann):
+async def test_a_person_has_a_few_open_at_once_and_others_are_not_held_up(
+    pool, ann, monkeypatch
+):
     for _ in range(collect.OPEN_FOR_EACH):
         assert (await _start(ann)).status_code == 202
+    # An answer that got lost: the last request again gives the same one.
+    last = str(uuid4())
+    monkeypatch.setattr(collect, "OPEN_FOR_EACH", collect.OPEN_FOR_EACH + 1)
+    first, again = [await _start(ann, request_id=last) for _ in range(2)]
+    assert (again.status_code, again.json()) == (202, first.json())
     refused = await _start(ann)
     assert refused.status_code == 429 and "Let one finish" in refused.json()["detail"]
     assert (await _start(await _member(pool, ann.org_id))).status_code == 202
@@ -207,6 +214,26 @@ async def test_a_watched_collection_shows_its_latest_rows(ann, layer):
     assert (await ann.http.post(f"{at}/watch/check")).json()["watch"]["checking"] is True
     assert (await ann.http.post(f"{at}/watch/stop")).json()["watch"]["status"] == "stopped"
     assert (await ann.http.post(f"{at}/watch", json={"every": "hour"})).status_code == 422
+
+
+@pytest.mark.parametrize("broken", [None, httpx.Response(500, json={})])
+async def test_a_person_who_leaves_leaves_nothing_running(pool, ann, layer, broken):
+    admin = await _member(pool, ann.org_id, is_admin=True)
+    watched, running = [(await _start(ann)).json()["id"] for _ in range(2)]
+    others = (await _start(admin)).json()["id"]
+    layer.datasets[watched]["status"] = "done"
+    await ann.http.post(f"/api/collections/{watched}/watch", json={"every": "week"})
+
+    layer.broken = broken
+    answer = await admin.http.post(f"/users/{ann.user_id}/delete")
+
+    assert answer.status_code == 302 and "error" not in answer.headers["location"]
+    assert await pool.fetchval("SELECT count(*) FROM users WHERE id = $1", ann.user_id) == 0
+    if not broken:
+        assert layer.watches[watched]["status"] == "stopped"
+        assert layer.datasets[running]["status"] == "cancelled"
+    assert layer.datasets[others]["status"] == "running"
+    await admin.http.aclose()
 
 
 async def test_a_person_keeps_a_few_up_to_date(pool, ann, layer, monkeypatch):
