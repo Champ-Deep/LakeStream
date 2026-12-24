@@ -797,8 +797,7 @@ async def test_a_long_text_is_pointed_at_and_not_copied(brain):
              for n in ("some", "many", "most", "more")]
     page = read("<h1>Ada</h1><div class='cookie-bar'><p>" + "We use cookies. " * 40 + "</p></div>"
                 "<div>" + "".join(f"<p>{line}</p>" for line in story) + "</div>", URL)
-    keys = list(page.one[0].rows[0])
-    brain.answers = [{"part": 0, "columns": {"Biography": keys.index("main text")}}]
+    brain.answers = [{"part": 0, "columns": {"Biography": len(page.one[0].rows[0])}}]  # the last
     row = await mapping.more_of(job("Name", "Biography"), "s", "Ada", ["Biography"], page, "Ada")
     assert row["Biography"].value == " ".join(story)
     assert len(brain.asked) == 1

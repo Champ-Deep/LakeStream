@@ -583,6 +583,9 @@ async def more_of(job: Job, site: str, name: str, names: Iterable[str], page: Pa
         stated, bare = _facts([n for n in names if n not in row], group)
         row, addresses = row | stated, bare | addresses
     facts = {k: c for k, c in facts.items() if c not in addresses.values()}
+    # A long text is better pointed at than copied word by word, which takes a model minutes.
+    if page.main_text:
+        facts.setdefault("main text", page.main_text)
     known = job.facts.setdefault(site, {})
     row |= {n: facts[known[n]] for n in names if n not in row and known.get(n) in facts}
     missing = [n for n in names if n not in row]

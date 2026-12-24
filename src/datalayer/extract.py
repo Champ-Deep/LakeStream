@@ -555,6 +555,7 @@ class Page:
     sizes: Counter[tuple[str, ...]] = field(default_factory=Counter)
     # Addresses that the site asks programs not to follow.
     not_to_follow: set[str] = field(default_factory=set)
+    main_text: Cell | None = None  # the longest text, such as a biography
 
 
 def _filters(tree: HTMLParser) -> list[Node]:
@@ -629,9 +630,8 @@ def read(html: str, url: str) -> Page:
     subject = about_it.get("main heading") or about_it.get("page title")
     for key, cell in _subject_data(data, subject, urlsplit(url).path).items():
         about_it.setdefault(key, cell)
-    # A long text is better pointed at than copied word by word, which takes a model minutes.
-    if text := _main_text(tree):
-        about_it.setdefault("main text", Cell(_cut(text, MAX_VALUE), _cut(text, MAX_QUOTE)))
+    text = _main_text(tree)
+    main_text = Cell(_cut(text, MAX_VALUE), _cut(text, MAX_QUOTE)) if text else None
     tables = _tables(tree, base)
     facts = _merged(
         [g for g in tables if g.kind == "facts"] + _definition_lists(tree, base), subject)
@@ -645,7 +645,7 @@ def read(html: str, url: str) -> Page:
     many = [g for _, g in data if len(g.rows) > 1]
     groups = (many[:2] + tables + _lists(tree, base))[:MAX_GROUPS]
     return Page(groups, [Group("facts", [row]) for row in (about_it, facts) if row], next_url,
-                sizes, not_to_follow)
+                sizes, not_to_follow, main_text)
 
 
 def _tokens(text: str) -> set[str]:
