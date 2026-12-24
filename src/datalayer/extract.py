@@ -17,7 +17,7 @@ from bisect import bisect_left
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 from selectolax.parser import HTMLParser, Node
 
@@ -35,6 +35,9 @@ _PIECES = {"span", "sup", "sub", "b", "strong", "small", "em", "i"}
 _BARE_NUMBER = re.compile(r"\d[\d.,]*\s?[kKmMbB]?\+?")
 _LABEL = re.compile(r"[^\W\d_][^\W\d_ ]*(?: [^\W\d_]+)?")
 BESIDE = "number beside > "  # a path and no name, since "2 locations" is not where they are
+ABOVE = "heading above the table"
+_LISTED = re.compile(
+    r"\s+(\d{4}-\d\d-\d\d \d\d:\d\d|\d\d-\w{3}-\d{4} \d\d:\d\d)\s+(-|[\d.]+[KMGT]?)")
 _HEADING = re.compile(r"(?:^|> )h[1-6]\b")
 _NEXT_WORDS = {"next", "next page", "older", "older posts", "more", "more results", "›", "»", "→",
                "next ›", "next »", "next →", "next >", ">"}
@@ -50,6 +53,7 @@ class Cell:
 class Group:
     kind: str  # table, list, facts or page_data
     rows: list[dict[str, Cell]] = field(default_factory=list)
+    names: tuple[str, ...] = ()  # the columns of a table, also those without a value
 
     @property
     def keys(self) -> list[str]:
@@ -166,6 +170,8 @@ def _fields(block: Node, base: str) -> dict[str, Cell]:
             return
         if depth < 12:
             for child in _children(node):
+                if child.tag == "thead":
+                    continue  # the names of a table's columns are not values
                 walk(child, (*path, _signature(child)), depth + 1)
 
     walk(block, (), 0)
@@ -326,8 +332,72 @@ def _beside_the_point(node: Node) -> bool:
     return False
 
 
+def _heading_above(node: Node) -> str:
+    """The nearest heading in front of a table, also when both stand in boxes of their own."""
+    at: Node | None = node
+    for _ in range(4):
+        if at is None or at.tag in ("body", "html"):
+            break
+        before = at.prev
+        while before is not None:
+            if re.fullmatch(r"h[1-6]", before.tag):
+                return _all_text(before)
+            if not before.tag.startswith("-") and (inside := before.css("h1,h2,h3,h4,h5,h6")):
+                return _all_text(inside[-1])
+            before = before.prev
+        at = at.parent
+    return ""
+
+
+def _joined(tables: list[tuple[Node, Group]]) -> list[Group]:
+    """Tables with the same columns as one, such as a price list with a table for each service.
+
+    Each row then says which heading it stood under.
+    """
+    alike: dict[tuple[str, ...], list[tuple[Node, Group]]] = {}
+    for node, group in tables:
+        alike.setdefault(group.names, []).append((node, group))
+    groups = []
+    for same in alike.values():
+        whole = same[0][1]
+        if len(same) > 1:
+            whole = Group("table", names=whole.names)
+            for node, group in same:
+                above = _cut(_heading_above(node), 80)
+                for row in group.rows[:MAX_BLOCKS - len(whole.rows)]:
+                    whole.rows.append(row | ({ABOVE: Cell(above, above)} if above else {}))
+        groups.append(whole)
+    return groups
+
+
+def _listings(tree: HTMLParser, base: str) -> list[Group]:
+    """A web server's own list of a folder: a link, a date and a size on each line."""
+    groups = []
+    for block in tree.css("pre"):
+        if block.css_first("pre pre"):
+            continue
+        rows = []
+        for link in block.css("a[href]")[:MAX_BLOCKS]:
+            after = link.next
+            said = _LISTED.match(after.text() or "") if after and after.tag == "-text" else None
+            address = _attributes(link, base).get("href")
+            if not said or not address:
+                continue
+            name, (date, size) = _all_text(link), said.groups()
+            if name.endswith("..>"):  # cut to the width of the screen
+                name = unquote(urlsplit(address[0]).path.rstrip("/").rsplit("/", 1)[-1])
+            quote = _cut(f"{name} {date} {size}", MAX_QUOTE)
+            rows.append({"Name": Cell(name, quote), "Name @href": Cell(*address),
+                         "Last modified": Cell(date, quote)}
+                        | ({"Size": Cell(size, quote)} if size != "-" else {}))
+        if len(rows) >= 3:
+            groups.append(Group("table", rows))
+    return groups
+
+
 def _tables(tree: HTMLParser, base: str) -> list[Group]:
     groups = []
+    tables: list[tuple[Node, Group]] = []
     for table in tree.css("table"):
         if table.css_first("table table"):
             continue  # a table that only lays out the page
@@ -345,7 +415,7 @@ def _tables(tree: HTMLParser, base: str) -> list[Group]:
         if not tops or len(rows[0]) < 2:
             continue
         names = _column_names(rows[:tops])
-        group = Group("table")
+        group = Group("table", names=tuple(names))
         for cells in rows[tops:MAX_BLOCKS]:
             if len(cells) > 1 and len({c.mem_id for c in cells}) == 1:
                 continue  # one cell over the whole width is a heading between the rows
@@ -361,8 +431,8 @@ def _tables(tree: HTMLParser, base: str) -> list[Group]:
             if row:
                 group.rows.append(row)
         if group.rows:
-            groups.append(group)
-    return groups
+            tables.append((table, group))
+    return groups + _joined(tables) + _listings(tree, base)
 
 
 def _facts(pairs: list[tuple[Node, Node]], base: str) -> Group:
@@ -476,6 +546,15 @@ def read(html: str, url: str) -> Page:
 
     for noise in tree.css(_NOISE):
         noise.decompose()
+    for box in tree.css('input[type="checkbox"]'):  # a filter beside the list, and not an entry
+        label = box.parent
+        while label is not None and label.tag not in ("label", "body"):
+            label = label.parent
+        if label is None or label.tag == "body":
+            label = tree.css_first(f'label[for="{id}"]') if re.fullmatch(
+                r"[\w-]+", id := box.attributes.get("id") or "") else None
+        if label is not None:
+            label.decompose()
     subject = about_it.get("main heading") or about_it.get("page title")
     for key, cell in _subject_data(data, subject, urlsplit(url).path).items():
         about_it.setdefault(key, cell)
