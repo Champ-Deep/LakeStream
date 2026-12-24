@@ -74,25 +74,45 @@ def by_name(names: list[str], group: Group) -> dict[str, str]:
     return {n: keys[_word(n)] for n in names if _word(n) in keys}
 
 
-def _whole(cell: Cell, row: Row) -> Cell:
-    """The full text when a page shows a shortened one and keeps the whole beside it."""
+def _whole(key: str, row: Row) -> Cell:
+    """The full text of a value that the page shows shortened, when it stands beside it.
+
+    That is in a title, or in the same place again for a wider screen. Another sentence that
+    starts with the same words is not the whole name.
+    """
+    cell = row[key]
     start = re.sub(r"\s*(\.\.\.|…)$", "", cell.value)
     if start == cell.value or len(start) < 3:
         return cell
-    longer = [c for c in row.values() if c.value.startswith(start)
-              and len(c.value) > len(start) and not c.value.endswith(("...", "…"))]
-    return min(longer, key=lambda c: len(c.value), default=cell)
+
+    def place(key: str) -> str:
+        return re.sub(r"( #\d+| \(part \d+\))+$", "", key)
+
+    longer = [(place(k) not in (place(key), f"{place(key)} @title"), len(c.value), k)
+              for k, c in row.items()
+              if (place(k) == place(key) or place(k).endswith(" @title"))
+              and c.value.startswith(start) and len(c.value) > len(start)
+              and not c.value.endswith(("...", "…"))]
+    return row[min(longer)[2]] if longer else cell
 
 
 def _full(row: Row, page: Page) -> Row:
-    """A row read from the text, with shortened values made whole from the page's parts."""
+    """A row read from the text, with shortened values made whole from the page's parts.
+
+    Entries can share their first words. Then the one with the row's other values counts,
+    and the value stays short when that does not settle it.
+    """
     out = {}
     for name, cell in row.items():
         if cell.value.endswith(("...", "…")):
-            for beside in (r for g in page.groups for r in g.rows):
-                if any(c.value == cell.value for c in beside.values()):
-                    cell = _whole(cell, beside)
-                    break
+            others = {c.value for n, c in row.items() if n != name}
+            found = [(len(others & {c.value for c in beside.values()}), _whole(k, beside))
+                     for g in page.groups for beside in g.rows
+                     for k, c in beside.items() if c.value == cell.value]
+            best = max((n for n, _ in found), default=0)
+            whole = {c.value: c for n, c in found if n == best}
+            if len(whole) == 1:
+                cell = next(iter(whole.values()))
         out[name] = cell
     return out
 
@@ -103,10 +123,14 @@ def _alike(a: str, b: str) -> bool:
     return a == b or len(a) >= 10 and b.startswith(a)
 
 
+def _subjects(page: Page) -> list[Cell]:
+    return [c for g in page.one for k, c in g.rows[0].items()
+            if k in ("page title", "main heading", "name", "headline", "title")]
+
+
 def _is_one_of_many(name: Cell, page: Page) -> bool:
     """Whether a row's name is only one entry of a list, and not what the page is about."""
-    if any(same_thing(name, c) for g in page.one for k, c in g.rows[0].items()
-           if k in ("page title", "main heading", "name", "headline", "title")):
+    if any(same_thing(name, c) for c in _subjects(page)):
         return False
     for group in page.groups:
         for key in {k for row in group.rows for k, c in row.items() if _alike(c.value, name.value)}:
@@ -115,10 +139,26 @@ def _is_one_of_many(name: Cell, page: Page) -> bool:
     return False
 
 
+def _belongs(row: Row, many: list[Row], page: Page) -> bool:
+    """Whether the one row is an entry of the list, and not the page's own thing beside it."""
+    for name, cell in row.items():
+        # The heading names the thing, by a value that tells the entries apart. A value
+        # that they share, such as the company on its price page, says nothing.
+        if len({r[name].value for r in many if name in r}) > 1 and any(
+                same_thing(cell, c) for c in _subjects(page)):
+            return False
+
+    def agree(a: str, b: str) -> bool:
+        x, y = (set(re.findall(r"\w+", v.lower())) for v in (a, b))
+        return _alike(a, b) or bool(x and y) and (x <= y or y <= x)
+
+    return any(all(agree(c.value, r[n].value) for n, c in row.items() if n in r) for r in many)
+
+
 def _take(group: Group, picked: dict[str, str], names: list[str]) -> list[Row]:
     rows = []
     for row in group.rows:
-        out = {n: _whole(row[picked[n]], row) for n in names if n in picked and picked[n] in row}
+        out = {n: _whole(picked[n], row) for n in names if n in picked and picked[n] in row}
         if names[0] in out:
             rows.append(out)
     return rows
@@ -257,7 +297,8 @@ async def rows_of(job: Job, site: str, page: Page, text: str,
     if rows and _is_one_of_many(rows[0][job.names[0]], page):
         many, part = await _many(job, site, page, text)
         # One entry of a list is worth more rows only when these say as much as it does.
-        if len(many) >= MANY and max(map(len, many)) >= len(rows[0]):
+        if (len(many) >= MANY and max(map(len, many)) >= len(rows[0])
+                and _belongs(rows[0], many, page)):
             job.listing.add(site)
             return many, part
     return rows, found_in

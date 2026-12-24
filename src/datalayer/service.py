@@ -115,6 +115,10 @@ async def read_and_count(url: str, seconds: float) -> dict[str, Any]:
     return page
 
 
+# Raise it when the same page would give another text, so that no old text is given out.
+READER_VERSION = 2
+
+
 async def fetch_page(url: str, max_chars: int, fresh: bool) -> dict[str, Any]:
     try:
         url = normalise_url(url)
@@ -134,7 +138,7 @@ async def fetch_page(url: str, max_chars: int, fresh: bool) -> dict[str, Any]:
         return page
 
     page, fetched_at, from_cache = await cached(
-        "page", url, read, lambda p: p["problem"] is None, fresh)
+        "page", f"{READER_VERSION}\n{url}", read, lambda p: p["problem"] is None, fresh)
     text = page["text"]
     return {
         "url": url,

@@ -262,6 +262,14 @@ async def test_requests_at_the_same_time_share_one_fetch(client, site):
     assert {r.status_code for r in got} == {200} and len(site.calls) == 1
 
 
+async def test_a_text_from_an_older_reader_is_not_given_out(client, site, monkeypatch):
+    ask = {"url": "https://acme.example/"}
+    await client.post("/api/v1/pages/fetch", json=ask)
+    assert (await client.post("/api/v1/pages/fetch", json=ask)).json()["from_cache"]
+    monkeypatch.setattr(service, "READER_VERSION", service.READER_VERSION + 1)
+    assert not (await client.post("/api/v1/pages/fetch", json=ask)).json()["from_cache"]
+
+
 async def test_an_old_page_is_read_again_and_removed(pool, client, site):
     site.calls = []
     for url in ("https://a.example/", "https://b.example/"):
