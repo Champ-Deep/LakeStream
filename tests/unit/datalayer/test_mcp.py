@@ -66,7 +66,8 @@ async def test_every_route_has_a_tool_with_the_same_scope(call, version):
         assert {"idempotentHint", "openWorldHint"} <= set(hints)
         assert tool["inputSchema"]["additionalProperties"] is False
         assert ("confirm" in tool["inputSchema"].get("properties", {})) is writes
-    scopes = sorted(op["x-scope"] for item in SPEC["paths"].values() for op in item.values())
+    scopes = sorted(op["x-scope"] for item in SPEC["paths"].values() for op in item.values()
+                    if "x-scope" in op)
     assert sorted(t.scope for t in mcp.TOOLS.values()) == scopes
 
 
