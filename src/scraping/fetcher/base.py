@@ -36,6 +36,7 @@ from selectolax.parser import HTMLParser
 from src.config.settings import get_settings
 from src.models.scraping import FetchOptions, FetchResult, ScrapingTier
 from src.scraping.fetcher.captcha_detector import detect_captcha
+from src.scraping.parser.limits import bounded
 from src.utils.egress import ResolveError, UnsafeURLError, ensure_safe_url
 
 log = structlog.get_logger()
@@ -48,7 +49,8 @@ _SPA_MOUNT_RE = re.compile(
 
 
 def _checked(fetch: Callable[..., Awaitable[FetchResult]]) -> Callable[..., Awaitable[FetchResult]]:
-    """Refuse a URL that points inside the network before any tier opens it."""
+    """Refuse a URL that points inside the network before any tier opens it, and cut a
+    page that would take too long to parse."""
 
     @functools.wraps(fetch)
     async def checked(
@@ -64,7 +66,9 @@ def _checked(fetch: Callable[..., Awaitable[FetchResult]]) -> Callable[..., Awai
                 url=url, status_code=0, html="", blocked=True,
                 tier_used=ScrapingTier.LIGHTPANDA, cost_usd=0.0, duration_ms=0,
             )
-        return await fetch(self, url, options)
+        result = await fetch(self, url, options)
+        result.html = bounded(result.html)
+        return result
 
     return checked
 
@@ -125,7 +129,7 @@ class BaseFetcher(abc.ABC):
         has_mount = bool(_SPA_MOUNT_RE.search(lowered)) or "enable javascript" in lowered
         if not has_mount:
             return False
-        tree = HTMLParser(html)
+        tree = HTMLParser(bounded(html))
         for unseen in tree.css("script, style, noscript, template"):
             unseen.decompose()
         text = tree.root.text(separator=" ") if tree.root else ""
