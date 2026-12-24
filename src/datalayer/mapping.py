@@ -194,13 +194,14 @@ def awaited(names: list[str], page: Page) -> dict[tuple[str, ...], set[str]]:
 def is_fuller(names: list[str], page: Page, again: Page) -> bool:
     """Whether ``again`` has a table of ``page`` with values where they were awaited.
 
-    It has to be all there: a page that still loads can have a few finished rows. One or two
-    can come and go between two readings.
+    Every table has to be there: a page that still loads can have a few finished rows. One or
+    two rows can come and go between two readings.
     """
+    if any(again.sizes[table] < 0.9 * rows for table, rows in page.sizes.items()):
+        return False
     before, after = awaited(names, page), awaited(names, again)
     return any(
-        again.sizes[table] >= 0.9 * page.sizes[table] and any(
-            g.names == table for g in again.groups if g.kind == "table")
+        any(g.names == table for g in again.groups if g.kind == "table")
         and after.get(table, set()) < empty for table, empty in before.items())
 
 

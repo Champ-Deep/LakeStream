@@ -166,6 +166,21 @@ async def test_a_browser_page_that_still_loads_takes_no_rows_away(web, make, see
     assert len((await see(given, "/rows"))["data"]) == 12
 
 
+@pytest.mark.parametrize("left", [0, 2])
+async def test_a_browser_page_without_another_table_is_not_taken(web, make, see, left):
+    def items(rows: int) -> str:
+        return "<table><tr><th>Plan</th><th>Price</th><th>Unit</th></tr>" + "".join(
+            f"<tr><td>Item {i}</td><td>${i}</td><td>hour</td></tr>" for i in range(rows)
+        ) + "</table>" if rows else ""
+
+    at, names = "https://shop.example/plans", ("Basic", "Pro", "Team")
+    web.pages = {at: items(40) + table(*((n, "") for n in names))}
+    web.scripted = {at: items(left) + table(*((n, "$5") for n in names))}
+    given = (await make()).json()["id"]
+    await dataset_runner.run_next()
+    assert len((await see(given, "/rows"))["data"]) == 40
+
+
 @pytest.mark.parametrize("refused", [False, True])
 async def test_a_site_whose_browser_page_has_no_more_is_asked_once(web, make, refused):
     pages = [f"https://shop.example/plans/{i}" for i in range(3)]
