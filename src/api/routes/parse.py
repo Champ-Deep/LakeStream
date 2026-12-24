@@ -6,6 +6,8 @@ POST /api/parse accepts, in order of precedence:
   3. raw request body bytes (Content-Type used as the type hint)
 """
 
+import asyncio
+
 import httpx
 import structlog
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -52,7 +54,8 @@ async def parse_bytes(request: Request, user: dict = Depends(get_current_user)):
             raise HTTPException(status_code=400, detail="multipart requests need a 'file' field")
         content = await upload.read()
         try:
-            result = parse_document(
+            result = await asyncio.to_thread(
+                parse_document,
                 content, filename=getattr(upload, "filename", None),
                 content_type=getattr(upload, "content_type", None),
             )
@@ -81,7 +84,8 @@ async def parse_bytes(request: Request, user: dict = Depends(get_current_user)):
         if len(resp.content) > MAX_DOC_BYTES:
             raise HTTPException(status_code=413, detail=f"Document too large (max {MAX_DOC_BYTES} bytes)")
         try:
-            result = parse_document(
+            result = await asyncio.to_thread(
+                parse_document,
                 resp.content, filename=url.split("?")[0].rsplit("/", 1)[-1],
                 content_type=resp.headers.get("content-type"),
             )
@@ -99,7 +103,7 @@ async def parse_bytes(request: Request, user: dict = Depends(get_current_user)):
     if len(content) > MAX_DOC_BYTES:
         raise HTTPException(status_code=413, detail=f"Document too large (max {MAX_DOC_BYTES} bytes)")
     try:
-        result = parse_document(content, content_type=content_type or None)
+        result = await asyncio.to_thread(parse_document, content, content_type=content_type or None)
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
     return _result_payload(result, source="body")

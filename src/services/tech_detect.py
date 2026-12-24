@@ -247,13 +247,14 @@ async def escalate_with_browser(url: str, httpx_headers: dict) -> dict:
 
 
 def merge_wappalyzer_detections(detected: dict, wapp_full: dict[str, list[str]]) -> None:
-    """Merge Wappalyzer-library-only findings into a TechParser result, in place.
+    """Merge what only the fingerprint catalog found into a TechParser result, in place.
 
     Single implementation, imported by both ContentWorker and Tech Detect.
     """
     from src.scraping.parser.wappalyzer_runner import wapp_by_column
 
-    existing_names = {d["name"].lower() for d in detected["detections"]}
+    existing = {d["name"].lower(): d for d in detected["detections"]}
+    existing_names = set(existing)
 
     for col, names in wapp_by_column(wapp_full).items():
         if col in detected and isinstance(detected[col], list):
@@ -262,6 +263,11 @@ def merge_wappalyzer_detections(detected: dict, wapp_full: dict[str, list[str]])
                     detected[col].append(name)
 
     for name, categories in wapp_full.items():
+        known = existing.get(name.lower())
+        if known and known["confidence"] == "low":
+            # TechParser saw only the bare word, the engine has better evidence.
+            known.update(confidence="medium", recommended=True,
+                         evidence="fingerprint catalog match", evidence_type="catalog")
         if name.lower() in existing_names:
             continue
         existing_names.add(name.lower())
@@ -269,8 +275,8 @@ def merge_wappalyzer_detections(detected: dict, wapp_full: dict[str, list[str]])
             "name": name,
             "category": categories[0] if categories else "other",
             "confidence": "medium",
-            "evidence": "wappalyzer library match",
-            "evidence_type": "wappalyzer",
+            "evidence": "fingerprint catalog match",
+            "evidence_type": "catalog",
             "recommended": True,
         })
 

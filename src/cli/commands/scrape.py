@@ -31,7 +31,7 @@ def scrape(
         bool,
         typer.Option(
             "--tech-wappalyzer",
-            help="Run the Wappalyzer library as an extra tech-stack detection pass.",
+            help="Kept for older scripts, no effect.",
         ),
     ] = False,
     tech_llm_fallback: Annotated[

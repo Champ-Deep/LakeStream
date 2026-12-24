@@ -115,9 +115,18 @@ class TestMergeWappalyzer:
         merge_wappalyzer_detections(
             detected, {"WordPress": ["CMS"], "MySQL": ["Databases"], "PHP": ["Programming languages"]}
         )
-        added = [d for d in detected["detections"] if d["evidence_type"] == "wappalyzer"]
-        assert {d["name"] for d in added} == {"MySQL", "PHP"}
+        added = [d for d in detected["detections"] if d["evidence_type"] == "catalog"]
+        # WordPress was only a bare word before, so its evidence is replaced, not added.
+        assert {d["name"] for d in added} == {"MySQL", "PHP", "WordPress"}
         assert len(detected["detections"]) == before + 2
+
+    def test_better_evidence_lifts_a_bare_word(self):
+        html = '<meta name="generator" content="Hugo 0.119.0">' + "x" * 300
+        without = detect_sync("https://x.test", html, {}, wappalyzer=False)
+        out = detect_sync("https://x.test", html, {}, wappalyzer=True)
+        tier = {d["name"]: d["confidence"] for d in without["detections"]}
+        assert tier["Hugo"] == "low"
+        assert [d["confidence"] for d in out["detections"] if d["name"] == "Hugo"] == ["medium"]
 
     def test_merged_categories_normalize_to_canonical_ids(self):
         from src.services.tech_categories import normalize_category

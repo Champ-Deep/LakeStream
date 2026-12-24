@@ -1,107 +1,62 @@
-"""Wappalyzer-based technology detection alongside the curated TechParser.
+"""The wider fingerprint pass that runs beside TechParser.
 
-Uses python-Wappalyzer with a pinned fingerprint snapshot
-(src/data/wappalyzer_technologies.json, HTTPArchive/wappalyzer, ~3999 techs).
-Refresh snapshot with: python scripts/update_wappalyzer_fingerprints.py
+It uses LakeStream's own engine (`tech_engine`) with LakeStream's own
+signatures. An operator can add a catalog in the Wappalyzer format with
+`TECH_CATALOG_PATH`. No such catalog and no Wappalyzer code is part of
+LakeStream: see docs/TECH_CATALOG.md.
 """
 
-import logging
-import warnings
-from pathlib import Path
+import structlog
 
-warnings.filterwarnings("ignore", message="pkg_resources is deprecated")
-try:
-    from bs4 import XMLParsedAsHTMLWarning
-    warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
-except ImportError:
-    pass
+from src.scraping.parser.tech_engine import (
+    CATEGORY_TO_FIELD,
+    detect,
+    extract_page_signals,
+    get_catalog,
+)
 
-from Wappalyzer import Wappalyzer, WebPage  # noqa: E402
+log = structlog.get_logger()
 
-logger = logging.getLogger(__name__)
-
-_FINGERPRINTS = Path(__file__).resolve().parents[2] / "data" / "wappalyzer_technologies.json"
-
-_wappalyzer: Wappalyzer | None = None
+# Fields that the CSV exports and TechParser call by another name.
+_COLUMN_NAMES = {"server_os": "os"}
 
 
-def _get() -> Wappalyzer:
-    global _wappalyzer
-    if _wappalyzer is None:
-        _wappalyzer = Wappalyzer.latest(str(_FINGERPRINTS))
-    return _wappalyzer
-
-
-# Wappalyzer category -> our CSV column
-WAPP_CATEGORY_MAP = {
-    "CMS": "platform",
-    "Ecommerce": "platform",
-    "Web frameworks": "frameworks",
-    "JavaScript frameworks": "frameworks",
-    "UI frameworks": "frameworks",
-    "Mobile frameworks": "frameworks",
-    "JavaScript libraries": "js_libraries",
-    "Analytics": "analytics",
-    "CDN": "cdn",
-    "Hosting": "hosting",
-    "Hosting panels": "hosting",
-    "Web servers": "web_servers",
-    "Operating systems": "os",
-    "Programming languages": "programming_languages",
-    "Widgets": "widgets",
-}
-
-
-def detect_wappalyzer(url: str, html: str, headers: dict | None = None) -> list[str]:
-    """Return sorted technology names detected by Wappalyzer.
-
-    Never raises: on any failure returns [] so the pipeline is unaffected.
-    """
-    return sorted(detect_wappalyzer_full(url, html, headers))
-
-
-def detect_wappalyzer_full(url: str, html: str, headers: dict | None = None) -> dict[str, list[str]]:
-    """Return {tech_name: [category names]} detected by Wappalyzer.
+def detect_wappalyzer_full(
+    url: str, html: str, headers: dict | None = None
+) -> dict[str, list[str]]:
+    """Return {technology: [category]} for everything the engine asserts.
 
     Never raises: on any failure returns {} so the pipeline is unaffected.
     """
     if not html:
         return {}
     try:
-        page = WebPage(url or "http://unknown", html, {k.lower(): v for k, v in (headers or {}).items()})
-        raw = _get().analyze_with_categories(page)
-        return {name: info["categories"] for name, info in raw.items()}
-    except Exception as e:  # noqa: BLE001 - enrichment must not crash pipeline
-        logger.warning("wappalyzer failed for %s: %s", url, e)
+        found = detect(extract_page_signals(html, url=url or "", headers=headers))
+    except Exception as e:  # noqa: BLE001 - enrichment must not crash the pipeline
+        log.warning("fingerprint_pass_failed", url=url, error=str(e))
         return {}
+    return {d.name: [d.category] for d in found if d.confidence != "low"}
 
 
 def wapp_by_column(full: dict[str, list[str]]) -> dict[str, list[str]]:
-    """Bucket categorized detections into our columns via WAPP_CATEGORY_MAP."""
+    """Sort the technologies found into our CSV columns."""
     cols: dict[str, list[str]] = {}
-    for name, cats in full.items():
-        for cat in cats:
-            col = WAPP_CATEGORY_MAP.get(cat)
-            if col and name not in cols.setdefault(col, []):
-                cols[col].append(name)
+    for name, categories in full.items():
+        for category in categories:
+            field = CATEGORY_TO_FIELD.get(category)
+            if field:
+                names = cols.setdefault(_COLUMN_NAMES.get(field, field), [])
+                if name not in names:
+                    names.append(name)
     return cols
 
 
 def wapp_init() -> None:
-    """ProcessPoolExecutor initializer: load fingerprints once per worker."""
-    _get()
+    """ProcessPoolExecutor initializer: compile the catalog once per worker."""
+    get_catalog()
 
 
 def wapp_worker(task: tuple[str, str, dict]) -> dict[str, list[str]]:
-    """Pool worker: (url, html, headers) -> {tech_name: [categories]}."""
+    """Pool worker: (url, html, headers) -> {technology: [category]}."""
     url, html, headers = task
     return detect_wappalyzer_full(url, html, headers)
-
-
-if __name__ == "__main__":
-    # self-check: synthetic WordPress page must detect WordPress
-    html = '<html><head><meta name="generator" content="WordPress 6.5"></head>' \
-           '<body><script src="/wp-content/themes/x/app.js"></script></body></html>'
-    res = detect_wappalyzer("http://example.com", html, {})
-    assert any("WordPress" in t for t in res), f"self-check failed: {res}"
-    print("self-check OK:", res)

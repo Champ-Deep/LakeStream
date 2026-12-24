@@ -29,11 +29,11 @@ SIGNAL_KEYS = (
     "scriptSrc", "scripts", "html", "url", "headers", "cookies", "meta",
     "dns", "certIssuer", "js", "dom", "text", "css", "robots", "xhr", "probe",
 )
-# Keys LakeStream's engine can actually evaluate today. `js`/`dom` need a live
-# browser context; entries relying only on those will simply never fire.
+# Keys LakeStream's engine can actually evaluate today. `js` needs a live browser
+# context; entries relying only on it will simply never fire.
 SUPPORTED_KEYS = (
     "scriptSrc", "scripts", "html", "url", "headers", "cookies", "meta",
-    "dns", "certIssuer",
+    "dns", "certIssuer", "dom",
 )
 
 
@@ -88,7 +88,7 @@ def analyse(path: Path) -> int:
         print(f"  {k:12s} {n:6d}{mark}")
     if unsupported_only:
         print()
-        print(f"note: {unsupported_only} technologies rely ONLY on js/dom signals and will never fire.")
+        print(f"note: {unsupported_only} technologies rely ONLY on js signals and will never fire.")
     print()
     print("Run LakeStream with:")
     print(f"  TECH_CATALOG_PATH={path.resolve()}")

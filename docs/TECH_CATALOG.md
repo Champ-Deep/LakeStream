@@ -73,8 +73,8 @@ Enable with `ENABLE_TECH_JUDGE=true`, or per request with `{"judge": true}`.
 
 ### What ships in this repo
 
-`src/data/tech_signatures.py` — an original, hand-curated set (268
-signatures) written for this project. It is ours, with no third-party
+`src/data/tech_signatures.py` — an original, hand-curated set (about
+400 entries) written for this project. It is ours, with no third-party
 provenance, and is always active.
 
 ### What does not ship, and why
@@ -140,14 +140,28 @@ Evaluated: `scriptSrc`, `scripts`, `html`, `url`, `headers`, `cookies`,
 `meta`, `dns`, `certIssuer`, plus `implies`, `cats`, and the
 `\;version:\1` / `\;confidence:50` modifiers.
 
-Not evaluated: `js` and `dom` require executing page JavaScript and inspecting
-a live DOM. Signatures relying *only* on those will never fire — the import
+`dom` is evaluated for elements that have to exist and for their text and
+attributes.
+
+Not evaluated: `js` and the `properties` of a `dom` entry, which need a page
+with running JavaScript. Signatures relying *only* on those will never fire — the import
 tool reports how many of those your catalog contains, so the number isn't a
 surprise.
 
 `categories.json`, if present next to the catalog, is authoritative for
 category names. Without it a built-in numeric map is used, which is best-effort
 and can mis-label categories added upstream after it was written.
+
+---
+
+## What coverage costs without an external catalog
+
+Tech Detect on the 13 labeled pages in `tests/fixtures/tech_corpus`:
+
+| Setup | Labeled technologies found | Wrongly found | Technologies in all |
+|---|---|---|---|
+| Built-in signatures | 9 of 10 | 0 | 133 |
+| With an external catalog | 9 of 10 | 0 | about 200 |
 
 ---
 
@@ -161,6 +175,6 @@ and can mis-label categories added upstream after it was written.
   and the LLM judge. Real examples caught during development: a bare `shopify`
   signal firing on a customer-logo strip, and a `content/themes` signal for
   Ghost also matching WordPress's `wp-content/themes`.
-- **`js`/`dom` signatures don't fire** (above).
+- **`js` signatures don't fire** (above).
 - **Detection ≠ the whole run.** At 100K domains, network fetch and politeness
   limits dominate wall-clock, not this stage.

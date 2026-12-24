@@ -61,12 +61,12 @@ class ScrapeJobInput(BaseModel):
     )
     tech_stack_wappalyzer: bool = Field(
         default=False,
-        description="Run the Wappalyzer fingerprint library as an additional "
-        "tech-stack detection pass (broader coverage, slower).",
+        description="Kept for older callers, no effect: every page is matched "
+        "against the whole fingerprint catalog.",
     )
     tech_stack_llm_fallback: bool = Field(
         default=False,
-        description="If the curated detector (+ Wappalyzer, if enabled) finds "
+        description="If the detector finds "
         "zero recommended detections, fall back to an LLM guess for tech stack.",
     )
 

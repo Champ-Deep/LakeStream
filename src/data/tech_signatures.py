@@ -74,7 +74,7 @@ TECH_SIGNATURES: list[dict] = [
     # WordPress" comparison-page nav links on sites that don't run it —
     # reproduced live on ghost.org and netlify.com. wp-content/wp-includes/
     # wp-json are asset-path signals unique to an actual install.
-    {"name": "WordPress", "category": "cms", "signals": ["wp-content", "wp-includes", "wp-json"]},
+    {"name": "WordPress", "category": "cms", "signals": ["wp-content", "wp-includes", "wp-json"], "implies": ["PHP", "MySQL"]},
     {"name": "HubSpot", "category": "cms", "signals": ["js.hs-scripts.com", "hubspot", r"\.hs-", "hbspt"]},
     # wf-page/wf-section prefixes dropped: they collided with an unrelated
     # .wf-page-header web-font class, reproduced live on hubspot.com. Real
@@ -223,6 +223,7 @@ TECH_SIGNATURES: list[dict] = [
     {"name": "Backbone.js", "category": "framework", "signals": ["backbone.js", "backbone.min"]},
     {"name": "Alpine.js", "category": "framework", "signals": ["alpine.js", "x-data="]},
     {"name": "Astro", "category": "framework", "signals": ["astro-island", "/_astro/"]},
+    {"name": "Astro", "category": "framework", "signals": [r"^astro v"], "scope": "meta", "meta_name": "generator"},
     {"name": "Remix", "category": "framework", "signals": ["__remix", "/build/_shared/"]},
     {"name": "Django", "category": "framework", "signals": ["csrfmiddlewaretoken"], "scope": "html"},
     {"name": "Django", "category": "framework", "signals": ["csrftoken"], "scope": "cookie"},
@@ -334,6 +335,13 @@ TECH_SIGNATURES: list[dict] = [
     {"name": "Cowboy (Elixir/Phoenix)", "category": "web_server", "signals": ["cowboy"], "scope": "header", "header_name": "server"},
     {"name": "Envoy", "category": "web_server", "signals": ["envoy"], "scope": "header", "header_name": "server"},
     {"name": "Envoy", "category": "web_server", "signals": ["x-envoy-"], "scope": "header"},
+    {"name": "Varnish", "category": "web_server", "signals": ["x-varnish"], "scope": "header"},
+    {"name": "Varnish", "category": "web_server", "signals": ["varnish"], "scope": "header", "header_name": "via"},
+
+    # ---- Web standards a server announces in its headers ----
+    # RFC 6797 and RFC 7838 (h3 in Alt-Svc offers HTTP/3).
+    {"name": "HSTS", "category": "security", "signals": ["strict-transport-security"], "scope": "header"},
+    {"name": "HTTP/3", "category": "other", "signals": [r"\bh3\b"], "scope": "header", "header_name": "alt-svc"},
 
     # ---- Server OS (from the Server header banner) ----
     {"name": "Ubuntu", "category": "os", "signals": [r"\(ubuntu\)"], "scope": "header", "header_name": "server"},
@@ -371,6 +379,8 @@ TECH_SIGNATURES: list[dict] = [
     {"name": "Imperva (Incapsula)", "category": "cdn", "signals": ["x-iinfo"], "scope": "header"},
 
     # ---- Hosting (page-level hints; DNS/TLS is authoritative) ----
+    {"name": "Amazon S3", "category": "hosting", "signals": ["amazons3"], "scope": "header", "header_name": "server"},
+    {"name": "GitHub Pages", "category": "hosting", "signals": ["github\\.com"], "scope": "header", "header_name": "server"},
     {"name": "AWS", "category": "hosting", "signals": ["x-amz-request-id"], "scope": "header"},
     {"name": "AWS", "category": "hosting", "signals": ["x-amz-id-2"], "scope": "header"},
     {"name": "AWS", "category": "hosting", "signals": ["aws"], "scope": "header", "header_name": "server"},

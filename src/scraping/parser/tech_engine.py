@@ -235,6 +235,9 @@ class Signature:
     implies: list[str] = field(default_factory=list)
     website: str | None = None
     selectors: list[str] = field(default_factory=list)  # TARGET_DOM: CSS selectors
+    # TARGET_DOM: (selector, attribute or None for the text, pattern). The element
+    # alone proves nothing here, its attribute or text has to match.
+    conditions: list[tuple[str, str | None, Pattern]] = field(default_factory=list)
     # Per-entry tier override ("high"|"medium"|"low"). "low" is the demotion
     # tier for weak signals (bare vendor words): kept in the audit trail but
     # excluded from the headline metadata fields.
@@ -447,22 +450,31 @@ def _load_wappalyzer_catalog(
             _add(TARGET_CERT, spec.get("certIssuer"))
 
             # `dom` in Wappalyzer format: a selector string, a list of them, or
-            # {selector: {exists/attributes/text/properties}}. Only the
-            # selector-exists subset is supported (text/properties need a live
-            # JS runtime); import_tech_catalog.py counts what that skips.
+            # {selector: {exists/attributes/text/properties}}. `properties` needs
+            # a live JS runtime, so a selector with nothing else never fires.
             dom_spec = spec.get("dom")
             selectors: list[str] = []
+            conditions: list[tuple[str, str | None, Pattern]] = []
             if isinstance(dom_spec, str):
                 selectors = [dom_spec]
             elif isinstance(dom_spec, list):
                 selectors = [d for d in dom_spec if isinstance(d, str)]
             elif isinstance(dom_spec, dict):
-                selectors = [k for k in dom_spec.keys() if isinstance(k, str)]
-            if selectors:
+                for selector, needs in dom_spec.items():
+                    if not isinstance(needs, dict):
+                        continue
+                    if "exists" in needs:
+                        selectors.append(selector)
+                    if isinstance(needs.get("text"), str) and needs["text"]:
+                        conditions.append((selector, None, _parse_pattern(needs["text"])))
+                    for attribute, raw in (needs.get("attributes") or {}).items():
+                        if isinstance(raw, str):
+                            conditions.append((selector, attribute, _parse_pattern(raw)))
+            if selectors or conditions:
                 sigs.append(Signature(
                     name=name, category=category, target=TARGET_DOM,
-                    patterns=[], selectors=selectors, implies=implies,
-                    website=website,
+                    patterns=[], selectors=selectors, conditions=conditions,
+                    implies=implies, website=website,
                 ))
 
             for hname, hval in (spec.get("headers") or {}).items():
@@ -711,6 +723,29 @@ def _merge(found: dict[str, Detection], det: Detection) -> None:
         prev.category = det.category
 
 
+def _condition_met(tree, sig: Signature) -> Detection | None:
+    """The first element whose attribute or text matches what the signature asks."""
+    for selector, attribute, pattern in sig.conditions:
+        try:
+            nodes = tree.css(selector)
+        except Exception:
+            continue  # malformed selector must never break the run
+        for node in nodes:
+            value = node.text() if attribute is None else node.attributes.get(attribute)
+            if attribute is not None and attribute not in node.attributes:
+                continue
+            match = pattern.regex.search(value or "")
+            if match:
+                return Detection(
+                    name=sig.name, category=sig.category,
+                    confidence=sig.confidence_override
+                    or ("high" if pattern.confidence >= 75 else "medium"),
+                    version=_extract_version(match, pattern.version_group),
+                    evidence=f"dom: {selector}"[:160], source=TARGET_DOM,
+                )
+    return None
+
+
 def detect(signals: PageSignals, catalog: _Catalog | None = None) -> list[Detection]:
     """Run the full catalog against one page's extracted signals.
 
@@ -738,6 +773,10 @@ def detect(signals: PageSignals, catalog: _Catalog | None = None) -> list[Detect
                         evidence=f"dom: {sel}"[:160], source=TARGET_DOM,
                     ))
                     break
+            else:
+                hit = _condition_met(tree, sig)
+                if hit:
+                    _merge(found, hit)
             continue
 
         hays = _haystacks(sig, signals)

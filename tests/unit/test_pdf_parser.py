@@ -1,7 +1,6 @@
 """Tests for PDF parser."""
 
-import pymupdf
-
+from src.scraping.parser import pdf_parser
 from src.scraping.parser.pdf_parser import (
     MAX_PDF_BYTES,
     PdfParseResult,
@@ -10,26 +9,58 @@ from src.scraping.parser.pdf_parser import (
 )
 
 
+def _pdf(*pages: str, title: str = "", author: str = "") -> bytes:
+    """A small PDF whose pages hold these drawing commands."""
+    kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(len(pages)))
+    objects = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        f"<< /Type /Pages /Kids [{kids}] /Count {len(pages)} >>",
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    for i, commands in enumerate(pages):
+        objects.append(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {5 + 2 * i} 0 R >>"
+        )
+        objects.append(f"<< /Length {len(commands)} >>\nstream\n{commands}\nendstream")
+    objects.append(f"<< /Title ({title}) /Author ({author}) >>")
+
+    out, offsets = b"%PDF-1.4\n", []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n{body}\nendobj\n".encode()
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{offset:010d} 00000 n \n".encode() for offset in offsets)
+    out += (
+        f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R /Info {len(objects)} 0 R >>\n"
+        f"startxref\n{xref}\n%%EOF\n"
+    ).encode()
+    return out
+
+
+def _text(text: str, x: int = 72, y: int = 700) -> str:
+    return f"BT /F1 12 Tf {x} {y} Td ({text}) Tj ET"
+
+
+def _table(rows: list[list[str]]) -> str:
+    """A ruled table, each cell 100 by 20 points."""
+    height = 20 * len(rows)
+    lines = [f"72 {700 - y} m {72 + 100 * len(rows[0])} {700 - y} l S"
+             for y in range(0, height + 1, 20)]
+    lines += [f"{72 + 100 * c} 700 m {72 + 100 * c} {700 - height} l S"
+              for c in range(len(rows[0]) + 1)]
+    cells = [_text(cell, 76 + 100 * c, 686 - 20 * r)
+             for r, row in enumerate(rows) for c, cell in enumerate(row)]
+    return "\n".join(lines + cells)
+
+
 def _make_simple_pdf(text: str = "Hello World", pages: int = 1) -> bytes:
-    """Create a minimal PDF in memory for testing."""
-    doc = pymupdf.open()
-    for i in range(pages):
-        page = doc.new_page()
-        page.insert_text((72, 72), f"{text} - Page {i + 1}")
-    content = doc.tobytes()
-    doc.close()
-    return content
+    return _pdf(*(_text(f"{text} - Page {i + 1}") for i in range(pages)))
 
 
 def _make_pdf_with_metadata(title: str, author: str) -> bytes:
-    """Create a PDF with metadata."""
-    doc = pymupdf.open()
-    doc.set_metadata({"title": title, "author": author})
-    page = doc.new_page()
-    page.insert_text((72, 72), "Content here")
-    content = doc.tobytes()
-    doc.close()
-    return content
+    return _pdf(_text("Content here"), title=title, author=author)
 
 
 class TestParsePdf:
@@ -66,14 +97,19 @@ class TestParsePdf:
             assert "too large" in str(e)
 
     def test_empty_pdf(self):
-        doc = pymupdf.open()
-        doc.new_page()  # blank page
-        content = doc.tobytes()
-        doc.close()
-
-        result = parse_pdf(content)
+        result = parse_pdf(_pdf(""))
         assert result.page_count == 1
         assert result.word_count == 0
+
+    def test_reads_tables(self):
+        rows = [["Name", "City"], ["Acme", "Oslo"]]
+        assert parse_pdf(_pdf(_table(rows))).tables == [rows]
+
+    def test_stops_looking_for_tables_when_time_is_up(self, monkeypatch):
+        monkeypatch.setattr(pdf_parser, "TABLE_SECONDS", -1)
+        result = parse_pdf(_pdf(_table([["Name", "City"], ["Acme", "Oslo"]])))
+        assert result.tables == []
+        assert "Acme" in result.text
 
     def test_returns_empty_result_for_invalid_bytes(self):
         result = parse_pdf(b"not a real pdf")

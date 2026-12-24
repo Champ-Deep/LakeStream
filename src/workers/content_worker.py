@@ -546,36 +546,16 @@ class ContentWorker(BaseWorker):
         headers: dict[str, str],
         records: list[dict],
     ) -> list[dict]:
-        """Opt-in tech-detection layers from tech-detect-new, layered on the
-        catalog engine rather than replacing it.
+        """The opt-in LLM guess on top of the catalog engine, homepage only.
 
-        Both are per-domain opt-ins (tracked_domains.tech_stack_wappalyzer /
-        tech_stack_llm_fallback) and both run homepage-only because they are
-        the expensive layers:
-
-        - Wappalyzer runs the real fingerprint library and folds any extra
-          finds into the record the catalog engine already produced.
-        - The LLM fallback fires only when nothing recommended was detected.
-
-        Returns extra records (currently only the LLM fallback contributes
-        one); the Wappalyzer pass mutates `records` in place.
+        It fires only when nothing recommended was detected, and is switched on
+        per domain (tracked_domains.tech_stack_llm_fallback).
         """
         extra: list[dict] = []
 
         is_homepage = urlparse(url).path.rstrip("/") in ("", "/index.html")
         if not is_homepage:
             return extra
-
-        if self.tech_stack_wappalyzer:
-            from src.scraping.parser.wappalyzer_runner import detect_wappalyzer_full
-
-            try:
-                wapp_full = await asyncio.to_thread(
-                    detect_wappalyzer_full, url, html, headers
-                )
-                self._merge_wappalyzer_detections(records, wapp_full)
-            except Exception as e:
-                self.log.warning("tech_stack_wappalyzer_failed", url=url, error=str(e))
 
         if self.tech_stack_llm_fallback:
             recommended = sum(
@@ -602,26 +582,6 @@ class ContentWorker(BaseWorker):
         if not llm_data or "_extraction_errors" in llm_data:
             return []
         return self._convert_llm_results(url, "tech_stack", llm_data)
-
-    @staticmethod
-    def _merge_wappalyzer_detections(
-        records: list[dict], wapp_full: dict[str, list[str]]
-    ) -> None:
-        """Fold Wappalyzer-library-only findings into catalog-engine records.
-
-        The shared merge in src/services/tech_detect.py works on a TechParser
-        result dict, so build that shape from the record's metadata, merge, and
-        write the enriched lists back. Delegates to the shared implementation so
-        Tech Detect and the crawler can never drift apart.
-        """
-        from src.services.tech_detect import merge_wappalyzer_detections
-
-        for rec in records:
-            metadata = rec.get("metadata")
-            if isinstance(metadata, dict):
-                # The record metadata is already the {category: [...], "detections":
-                # [...]} shape the shared merge expects.
-                merge_wappalyzer_detections(metadata, wapp_full)
 
     async def _get_domain_intel(self) -> tuple[dict[str, str], str]:
         """DNS records + TLS cert issuer for this job's domain, resolved once.
@@ -684,7 +644,8 @@ class ContentWorker(BaseWorker):
     ) -> list[ScrapedData]:
         """Extract content from a PDF document, persist it, and return its DTO."""
         content_bytes = getattr(fetch_result, "content_bytes", None)
-        record = build_document_record(
+        record = await asyncio.to_thread(
+            build_document_record,
             self.job_id, self.domain, url, content_bytes, logger=self.log,
         )
         if record is None:

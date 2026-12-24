@@ -1,26 +1,15 @@
-"""Locks the category namespace to the pinned Wappalyzer snapshot.
-
-If someone refreshes `wappalyzer_technologies.json` and it gains categories,
-these tests fail naming the new ones instead of silently pooling their
-detections into "other".
-"""
-
-import json
-from pathlib import Path
+"""Every category name a detector can give ends up on a canonical id."""
 
 import pytest
 
 from src.data.tech_signatures import TECH_SIGNATURES
+from src.scraping.parser.tech_engine import CATEGORY_TO_FIELD
 from src.services.tech_categories import (
     CANONICAL_CATEGORIES,
     CANONICAL_IDS,
     WAPP_CATEGORY_TO_ID,
     group_detections,
     normalize_category,
-)
-
-_SNAPSHOT = (
-    Path(__file__).resolve().parents[3] / "src" / "data" / "wappalyzer_technologies.json"
 )
 
 DELIBERATELY_OTHER = {
@@ -41,19 +30,9 @@ DELIBERATELY_OTHER = {
 }
 
 
-def _snapshot_category_names() -> set[str]:
-    data = json.loads(_SNAPSHOT.read_text(encoding="utf-8"))
-    return {v["name"] for v in data["categories"].values()}
-
-
-def test_every_wappalyzer_category_is_mapped():
-    unmapped = _snapshot_category_names() - set(WAPP_CATEGORY_TO_ID)
-    assert not unmapped, f"Unmapped Wappalyzer categories: {sorted(unmapped)}"
-
-
-def test_map_has_no_stale_entries():
-    stale = set(WAPP_CATEGORY_TO_ID) - _snapshot_category_names()
-    assert not stale, f"Mapping references categories not in the snapshot: {sorted(stale)}"
+def test_engine_categories_with_a_field_are_mapped():
+    lost = {c for c in CATEGORY_TO_FIELD if normalize_category(c) == "other"}
+    assert not lost, f"Shown as 'other' although they have a field: {sorted(lost)}"
 
 
 def test_every_mapping_target_is_canonical():
@@ -99,7 +78,7 @@ def test_normalize_category(raw, expected):
 
 
 def test_normalize_never_escapes_canonical_ids():
-    for raw in list(_snapshot_category_names()) + ["", "junk", "other", None]:
+    for raw in list(WAPP_CATEGORY_TO_ID) + ["", "junk", "other", None]:
         assert normalize_category(raw) in CANONICAL_IDS
 
 
