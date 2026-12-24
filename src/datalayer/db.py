@@ -11,6 +11,7 @@ import asyncio
 import json
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import asyncpg
 
@@ -75,12 +76,15 @@ async def migrate(url: str | None = None) -> list[str]:
         await conn.close()
 
 
-async def write_audit(db: Any, **row: Any) -> None:
-    """Add one audit row. Pass the connection of the change so both land or neither."""
+async def write_audit(db: Any, **row: Any) -> UUID:
+    """Add one audit row and return its id.
+
+    Pass the connection of the change so both land or neither.
+    """
     columns = list(row)
     marks = ", ".join(f"${i + 1}" for i in range(len(columns)))
-    await db.execute(
-        f"INSERT INTO audit ({', '.join(columns)}) VALUES ({marks})", *row.values())
+    return await db.fetchval(
+        f"INSERT INTO audit ({', '.join(columns)}) VALUES ({marks}) RETURNING id", *row.values())
 
 
 if __name__ == "__main__":

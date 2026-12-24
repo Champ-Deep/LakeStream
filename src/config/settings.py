@@ -106,6 +106,10 @@ class Settings(BaseSettings):
     data_layer_database_url: str = ""
     data_layer_rate_limit: int = 120  # requests a minute for each key
     data_layer_max_fetches: int = 5  # pages fetched at the same time
+    # Treg, the paid data provider. Empty key = no paid lookups. Each product
+    # also has a spend cap that starts at $0 (python -m src.datalayer.spend).
+    data_layer_treg_key: str = ""
+    data_layer_treg_url: str = "https://treg.to"
 
     # OpenRouter LLM extraction (AI-powered structured extraction)
     openrouter_api_key: str = ""  # Empty = AI extraction disabled

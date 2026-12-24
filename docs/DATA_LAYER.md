@@ -1,7 +1,7 @@
 # Shared data layer
 
-One service that reads web pages and searches the web for our products, with one
-key for each product and one cache for all of them. Code: `src/datalayer/`. API:
+One service that reads web pages, searches the web and buys contact data for our
+products, with one key and one spend cap for each product and one cache for all. Code: `src/datalayer/`. API:
 [`openapi.yaml`](../openapi.yaml), shown at `/docs`. It runs inside the adapter
 service, so `/fetch` and `/rows` ([CHAMPSET_ADAPTER.md](CHAMPSET_ADAPTER.md))
 stay on the same address.
@@ -15,6 +15,7 @@ stay on the same address.
    | `DATA_LAYER_DB_PASSWORD` | Letters and digits only, for example from `openssl rand -hex 24` |
    | `JWT_SECRET` | `openssl rand -hex 32` |
    | `DATA_LAYER_SEARCH_URL` | The address of a LakeCurrent or SearXNG server. SearXNG needs its `json` format switched on. |
+   | `DATA_LAYER_TREG_KEY` | A Treg token. Leave it empty and paid lookups answer 503. |
    | `ADAPTER_API_TOKEN` | Only for the older `/fetch` and `/rows` |
 
 2. Start it. The tables are created on the first start.
@@ -42,10 +43,41 @@ curl -s localhost:8090/api/v1/pages/fetch -H "Authorization: Bearer $KEY" \
 A page that cannot be read is a normal answer: `text` is null and `problem` says
 why. Use your own fetcher then, and also when the service gives an error.
 
+## Paid lookups
+
+`POST /api/v1/lookups` buys one answer through [Treg](https://treg.to): a person, a
+company, a work email, an email check or a phone number. It can spend money only
+when a person has done both of these on the server:
+
+1. Set `DATA_LAYER_TREG_KEY`.
+2. Raised the product's cap, which starts at $0:
+
+   ```bash
+   docker compose --env-file .env.datalayer -f docker-compose.datalayer.yml exec api \
+     python -m src.datalayer.spend cap harbinger --daily 5 --monthly 50
+   ```
+
+How the money is counted:
+
+- Each request names the most it may cost (`max_cost_usd`, at most $5). That amount
+  is held against the daily and the monthly cap before the call, one request at a
+  time, and settled to the real charge after it. Over a cap the answer is 402 and
+  nothing is called.
+- When the charge is not known (a timeout, a slow provider), the whole amount stays
+  held and the lookup is `pending`. Reading it again checks with Treg. If it never
+  settles, `spend show` lists it, and a person looks it up at Treg and runs
+  `spend settle <id> <usd>`.
+- The same `Idempotency-Key` never pays twice. An answer bought in the last 30 days
+  is given to every product for free. After that the answer is erased and the spend
+  row stays.
+- Two requests for the same new question with different keys, at the same moment,
+  both pay.
+- An error here is never a reason to call Treg directly, or the cap means nothing.
+
 ## Rules it keeps
 
 - An address outside the public web is refused (`src/utils/egress.py`).
-- The paid proxy tier is never used here, so a page costs nothing.
+- The paid proxy tier is never used here, so a page costs nothing. Only lookups cost money.
 - A page with text and a search with results are kept for 24 hours. Failures are
   never kept. `"fresh": true` reads again.
 - 120 requests a minute for each key (`DATA_LAYER_RATE_LIMIT`), and 5 pages read

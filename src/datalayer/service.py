@@ -11,7 +11,9 @@ import httpx
 import structlog
 
 from src.config.settings import get_settings
+from src.datalayer import spend
 from src.datalayer.cache import cached
+from src.datalayer.db import get_pool
 from src.datalayer.errors import ApiError
 from src.models.scraping import ScrapingTier
 from src.utils.egress import ResolveError, UnsafeURLError, ensure_safe_url
@@ -40,7 +42,7 @@ def _fetch_slots() -> asyncio.Semaphore:
     return _slots
 
 
-def _stamp(when: datetime) -> str:
+def stamp(when: datetime) -> str:
     return when.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -99,7 +101,7 @@ async def fetch_page(url: str, max_chars: int, fresh: bool) -> dict[str, Any]:
         "problem": page["problem"],
         "status_code": page["status_code"],
         "source": page["source"],
-        "fetched_at": _stamp(fetched_at),
+        "fetched_at": stamp(fetched_at),
         "from_cache": from_cache,
         "cost_usd": 0,
     }
@@ -133,7 +135,20 @@ async def search_web(query: str, limit: int, language: str | None, fresh: bool) 
     return {
         "query": query,
         "results": found["results"],
-        "fetched_at": _stamp(fetched_at),
+        "fetched_at": stamp(fetched_at),
         "from_cache": from_cache,
         "cost_usd": 0,
     }
+
+
+async def get_spend(product: str) -> dict[str, Any]:
+    """The product's own caps and what it has used of them."""
+    now = await spend.used(await get_pool(), product)
+
+    def part(name: str) -> dict[str, Any]:
+        cap, spent, reserved = (now[f"{name}_{k}"] for k in ("cap", "spent", "reserved"))
+        return {"cap_usd": float(cap), "spent_usd": float(spent), "reserved_usd": float(reserved),
+                "left_usd": float(max(cap - spent - reserved, 0)),
+                "resets_at": stamp(now[f"{name}_ends"])}
+
+    return {"product": product, "daily": part("day"), "monthly": part("month")}

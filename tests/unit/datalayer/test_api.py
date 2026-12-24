@@ -79,8 +79,7 @@ def engine(monkeypatch):
 
 def _routes():
     for route in v1.routes:
-        scopes = [d.dependency.name for d in route.dependencies
-                  if isinstance(d.dependency, Scope)]
+        scopes = [d.call.name for d in route.dependant.dependencies if isinstance(d.call, Scope)]
         for method in route.methods - {"HEAD"}:
             yield f"{method} /api/v1{route.path}", (route.operation_id, *scopes)
 
@@ -94,8 +93,10 @@ def test_openapi_file_and_routes_match():
 def test_every_example_fits_its_schema():
     for item in SPEC["paths"].values():
         for op in item.values():
-            asks = op["requestBody"]["content"]["application/json"]
-            jsonschema.validate(asks["example"], asks["schema"])
+            if "requestBody" in op:
+                asks = op["requestBody"]["content"]["application/json"]
+                jsonschema.validate(
+                    asks["example"], asks["schema"] | {"components": SPEC["components"]})
             for answer in op["responses"].values():
                 if "content" in answer:
                     good = answer["content"]["application/json"]

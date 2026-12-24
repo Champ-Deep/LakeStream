@@ -11,19 +11,20 @@ import re
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any
+from decimal import Decimal
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 import asyncpg
 import structlog
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import Depends, FastAPI, Header, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException
 
 from src.config.settings import get_settings
-from src.datalayer import service
+from src.datalayer import lookups, service
 from src.datalayer.db import NotConfiguredError, get_pool, write_audit
 from src.datalayer.errors import ApiError
 from src.datalayer.keys import Key, find_key
@@ -96,7 +97,7 @@ async def _gate(
 
 @v1.exception_handler(ApiError)
 async def _api_error(request: Request, e: ApiError) -> JSONResponse:
-    if e.status in (400, 403):  # a rule said no
+    if e.status in (400, 402, 403):  # a rule said no
         key: Key = request.state.key
         await write_audit(
             await get_pool(), actor_type="api_key", actor_id=key.product, key_id=key.id,
@@ -158,11 +159,68 @@ class Search(_Body):
     fresh: bool = False
 
 
-@v1.post("/pages/fetch", operation_id="fetchPage", dependencies=[Depends(Scope("pages:read"))])
-async def fetch_page(body: PageFetch) -> dict[str, Any]:
+@v1.post("/pages/fetch", operation_id="fetchPage")
+async def fetch_page(
+    body: PageFetch, _: Annotated[Key, Depends(Scope("pages:read"))],
+) -> dict[str, Any]:
     return await service.fetch_page(body.url, body.max_chars, body.fresh)
 
 
-@v1.post("/searches", operation_id="searchWeb", dependencies=[Depends(Scope("search:read"))])
-async def search_web(body: Search) -> dict[str, Any]:
+@v1.post("/searches", operation_id="searchWeb")
+async def search_web(
+    body: Search, _: Annotated[Key, Depends(Scope("search:read"))],
+) -> dict[str, Any]:
     return await service.search_web(body.query, body.limit, body.language, body.fresh)
+
+
+class LookupInput(_Body):
+    email: Annotated[str, Field(max_length=320)] | None = None
+    linkedin_url: Annotated[str, Field(max_length=500)] | None = None
+    full_name: Annotated[str, Field(max_length=200)] | None = None
+    company_domain: Annotated[str, Field(max_length=253)] | None = None
+    company_name: Annotated[str, Field(max_length=200)] | None = None
+
+
+class Lookup(_Body):
+    kind: Literal["person", "company", "person_email", "email_check", "phone"]
+    input: LookupInput
+    max_cost_usd: Annotated[Decimal, Field(ge=Decimal("0.0001"), le=5, decimal_places=4)]
+
+
+def _idempotency_key(value: str | None) -> str:
+    """The header, with or without the quotes the IETF draft puts around it."""
+    value = (value or "").strip()
+    if len(value) > 2 and value[0] == value[-1] == '"':
+        value = value[1:-1]
+    if not value:
+        raise ApiError("idempotency_key_missing", "This request needs an Idempotency-Key header")
+    if len(value) > 200:
+        raise ApiError("invalid_request", "Idempotency-Key: at most 200 characters",
+                       "Idempotency-Key")
+    return value
+
+
+@v1.post("/lookups", operation_id="startLookup", status_code=201)
+async def start_lookup(
+    body: Lookup, request: Request, response: Response,
+    key: Annotated[Key, Depends(Scope("lookups:write"))],
+    idempotency_key: Annotated[str | None, Header()] = None,
+) -> dict[str, Any]:
+    lookup, replayed = await lookups.start(
+        key, body.kind, body.input.model_dump(exclude_none=True), body.max_cost_usd,
+        _idempotency_key(idempotency_key), request.state.request_id)
+    if replayed:
+        response.headers["Idempotent-Replayed"] = "true"
+    return lookup
+
+
+@v1.get("/lookups/{id}", operation_id="getLookup")
+async def get_lookup(
+    id: str, key: Annotated[Key, Depends(Scope("lookups:read"))],
+) -> dict[str, Any]:
+    return await lookups.get(key, id)
+
+
+@v1.get("/spend", operation_id="getSpend")
+async def get_spend(key: Annotated[Key, Depends(Scope("spend:read"))]) -> dict[str, Any]:
+    return await service.get_spend(key.product)

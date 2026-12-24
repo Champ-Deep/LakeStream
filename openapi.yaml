@@ -16,6 +16,8 @@ security:
 tags:
   - name: Web
     description: Pages and search.
+  - name: Paid data
+    description: Contact and company data that costs money, under a spend cap.
 
 paths:
   /api/v1/pages/fetch:
@@ -112,6 +114,146 @@ paths:
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
 
+  /api/v1/lookups:
+    post:
+      operationId: startLookup
+      tags: [Paid data]
+      summary: Look up a person, a company, an email address or a phone number
+      description: >-
+        Spends money, up to max_cost_usd. The whole amount is held against the
+        product's daily and monthly cap before the call and settled to the real
+        charge after it. Over a cap nothing is called and nothing is spent. An
+        answer bought in the last 30 days is given again for free. A miss is a 201
+        with found false, and the provider can still charge for it. While status is
+        pending, read the lookup again and do not start another one.
+      x-scope: lookups:write
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Your own id for this request. The same key and body again gives the same lookup and spends nothing.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+          example: 0b9f2c1e-lead-4412
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [kind, input, max_cost_usd]
+              properties:
+                kind: { $ref: "#/components/schemas/LookupKind" }
+                input:
+                  type: object
+                  additionalProperties: false
+                  description: >-
+                    person and phone need email, or linkedin_url, or full_name and company_domain.
+                    person_email needs linkedin_url, or full_name and company_domain.
+                    email_check needs email. company needs company_domain, or company_name, or linkedin_url.
+                  properties:
+                    email: { type: [string, "null"], maxLength: 320 }
+                    linkedin_url: { type: [string, "null"], maxLength: 500 }
+                    full_name: { type: [string, "null"], maxLength: 200 }
+                    company_domain: { type: [string, "null"], maxLength: 253 }
+                    company_name: { type: [string, "null"], maxLength: 200 }
+                max_cost_usd: { type: number, minimum: 0.0001, maximum: 5, description: The most this lookup may cost. At most four decimals. }
+            example: { kind: person_email, input: { full_name: Asha Rao, company_domain: acme.example }, max_cost_usd: 0.1 }
+      responses:
+        "201":
+          description: The lookup, finished or pending.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Lookup" }
+              example:
+                id: 6f1c2f0e-8f0b-4a53-9f55-0d7a4a1f2b3c
+                kind: person_email
+                status: done
+                found: true
+                output: { email: asha.rao@acme.example, confidence: 0.94, first_name: Asha, last_name: Rao, verified: true }
+                problem: null
+                source: provider-a
+                from_cache: false
+                cost_usd: 0.02
+                reserved_usd: 0
+                created_at: "2026-12-23T10:15:02Z"
+                fetched_at: "2026-12-23T10:15:04Z"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "402": { $ref: "#/components/responses/SpendCapReached" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { $ref: "#/components/responses/InProgress" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/KeyReused" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /api/v1/lookups/{id}:
+    get:
+      operationId: getLookup
+      tags: [Paid data]
+      summary: Read one of your lookups
+      description: Free. Checks on a pending lookup. The output is removed after 30 days.
+      x-scope: lookups:read
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string }, example: 6f1c2f0e-8f0b-4a53-9f55-0d7a4a1f2b3c }
+      responses:
+        "200":
+          description: The lookup.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Lookup" }
+              example:
+                id: 6f1c2f0e-8f0b-4a53-9f55-0d7a4a1f2b3c
+                kind: person_email
+                status: done
+                found: true
+                output: { email: asha.rao@acme.example, confidence: 0.94, first_name: Asha, last_name: Rao, verified: true }
+                problem: null
+                source: provider-a
+                from_cache: false
+                cost_usd: 0.02
+                reserved_usd: 0
+                created_at: "2026-12-23T10:15:02Z"
+                fetched_at: "2026-12-23T10:15:04Z"
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /api/v1/spend:
+    get:
+      operationId: getSpend
+      tags: [Paid data]
+      summary: Read your caps and what is left of them
+      description: Only the product of the key. Days and months are UTC. A person sets the caps on the server, and they start at 0.
+      x-scope: spend:read
+      responses:
+        "200":
+          description: Caps, spent and held amounts.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Spend" }
+              example:
+                product: champsets
+                daily: { cap_usd: 5, spent_usd: 0.42, reserved_usd: 0.1, left_usd: 4.48, resets_at: "2026-12-24T00:00:00Z" }
+                monthly: { cap_usd: 50, spent_usd: 9.8, reserved_usd: 0.1, left_usd: 40.1, resets_at: "2027-01-01T00:00:00Z" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
 components:
   securitySchemes:
     apiKey:
@@ -123,6 +265,9 @@ components:
     RequestId:
       description: Quote this when you report a problem.
       schema: { type: string, maxLength: 100 }
+    IdempotentReplayed:
+      description: Sent as true when this answers a repeat of an earlier request.
+      schema: { type: string, enum: ["true"] }
     RetryAfter:
       description: Seconds to wait.
       schema: { type: integer, minimum: 0 }
@@ -146,6 +291,30 @@ components:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
           example: { error: "This key needs the pages:read scope", code: missing_scope, field: null, request_id: req_01JFV7M2Q8 }
+    SpendCapReached:
+      description: This would pass the product's daily or monthly cap. Nothing was spent.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: "This would pass the daily spend cap of $5.00. Nothing was spent.", code: spend_cap_reached, field: null, request_id: req_01JFV7M2Q8 }
+    NotFound:
+      description: There is none, or it belongs to another product.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: "There is no such lookup", code: not_found, field: null, request_id: req_01JFV7M2Q8 }
+    InProgress:
+      description: A request with this Idempotency-Key is still running.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: "A request with this Idempotency-Key is still running", code: request_in_progress, field: null, request_id: req_01JFV7M2Q8 }
+    KeyReused:
+      description: This Idempotency-Key was used with a different body.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+          example: { error: "This Idempotency-Key was used with a different body", code: idempotency_key_reused, field: null, request_id: req_01JFV7M2Q8 }
     TooLarge:
       description: The body is over 64 KB.
       content:
@@ -185,10 +354,14 @@ components:
           type: string
           enum:
             - invalid_request
+            - idempotency_key_missing
             - unauthorized
+            - spend_cap_reached
             - missing_scope
             - not_found
+            - request_in_progress
             - too_large
+            - idempotency_key_reused
             - rate_limited
             - internal
             - unavailable
@@ -220,6 +393,52 @@ components:
         fetched_at: { $ref: "#/components/schemas/Timestamp" }
         from_cache: { type: boolean }
         cost_usd: { type: number, minimum: 0 }
+    LookupKind:
+      type: string
+      enum: [person, company, person_email, email_check, phone]
+    Lookup:
+      type: object
+      required: [id, kind, status, found, output, problem, source, from_cache, cost_usd, reserved_usd, created_at, fetched_at]
+      properties:
+        id: { type: string }
+        kind: { $ref: "#/components/schemas/LookupKind" }
+        status: { type: string, enum: [pending, done, failed] }
+        found: { type: boolean, description: False for a miss. }
+        output:
+          type: [object, "null"]
+          description: >-
+            Fields the provider did not give are null.
+            person: full_name, first_name, last_name, title, company, company_domain, linkedin_url, location.
+            company: name, domain, website, description, industry, employees, founded, location, linkedin_url.
+            person_email: email, confidence, first_name, last_name, verified.
+            email_check: valid, status, score.
+            phone: phone, line_type, country_code.
+        problem:
+          type: [string, "null"]
+          enum: [over_max_cost, opted_out, provider_refused, provider_error, unreachable, settled_by_person, null]
+          description: Why it failed. Null otherwise.
+        source: { type: [string, "null"], description: The provider that answered. }
+        from_cache: { type: boolean }
+        cost_usd: { type: [number, "null"], minimum: 0, description: The real charge. Null while it is not known. }
+        reserved_usd: { type: number, minimum: 0, description: Held against the cap until the charge is known. }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+        fetched_at: { anyOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
+    SpendPart:
+      type: object
+      required: [cap_usd, spent_usd, reserved_usd, left_usd, resets_at]
+      properties:
+        cap_usd: { type: number, minimum: 0 }
+        spent_usd: { type: number, minimum: 0 }
+        reserved_usd: { type: number, minimum: 0 }
+        left_usd: { type: number, minimum: 0 }
+        resets_at: { $ref: "#/components/schemas/Timestamp" }
+    Spend:
+      type: object
+      required: [product, daily, monthly]
+      properties:
+        product: { type: string }
+        daily: { $ref: "#/components/schemas/SpendPart" }
+        monthly: { $ref: "#/components/schemas/SpendPart" }
     SearchResults:
       type: object
       required: [query, results, fetched_at, from_cache, cost_usd]

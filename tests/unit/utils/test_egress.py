@@ -274,6 +274,7 @@ OWN_ADDRESS = {
     "src/cli/commands/auth.py": 1,
     "src/services/lakecurrent.py": 1,  # our search service
     "src/scraping/fetcher/lake_go_http_fetcher.py": 1,  # our Go sidecar
+    "src/datalayer/treg.py": 1,  # Treg, at the address in our settings
     "src/services/job_boards.py": 1,  # the job boards' public APIs
     # Webhooks a user sets up, which may be internal on purpose:
     "src/services/webhook_export.py": 1,
