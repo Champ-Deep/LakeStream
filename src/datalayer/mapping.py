@@ -454,6 +454,12 @@ def own_page(row: Row, first: str, page: Page) -> str | None:
     """Where the row's name leads, when it leads to one place."""
     if first not in row:
         return None
+    said, name = {c.value for c in row.values()}, row[first].value
+    entry = {beside[f"{k} @href"].value for g in page.groups for beside in g.rows
+             if said <= {c.value for c in beside.values()}
+             for k, c in beside.items() if c.value == name and f"{k} @href" in beside}
+    if len(entry) == 1:
+        return entry.pop()
     found = _linked({first: row[first]} | row, [""], page).get("") or _linked(
         {first: row[first]}, [""], page).get("")
     return found.value if found else None

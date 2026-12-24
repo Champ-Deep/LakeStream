@@ -172,6 +172,7 @@
       },
       going() { return isOpen(this.data?.status); },
       total() { return this.data?.watch?.rows ?? this.data?.rows ?? 0; },
+      gap() { return this.going() && this.data.open_rows ? 'Not found yet' : 'Not on the page'; },
       busy() { return this.going() || this.data?.watch?.checking; },
       async load() {
         clearTimeout(this.timer);
