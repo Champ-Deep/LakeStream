@@ -90,6 +90,21 @@ async def test_a_hard_site_is_remembered_and_forgotten(client, site, pool):
     assert await read("10") == ("direct", {})
 
 
+async def test_a_closed_site_is_not_asked_for_minutes_each_time(client, site, pool):
+    async def read(path, **answer):
+        site.answer = answer
+        await client.post("/api/v1/pages/fetch", json={"url": f"https://shut.example/{path}"})
+        return site.known[-1]
+
+    no = {"tier_used": ScrapingTier.PLAYWRIGHT.value, "blocked": True, "status_code": 403}
+    assert [await read(n, **no) for n in range(4)] == [
+        {}, {}, {"engine": "none"}, {"engine": "none"}]
+    await pool.execute("UPDATE site_routes SET learned_at = now() - interval '7 hours'")
+    assert [await read(n, **no) for n in (4, 5)] == [{}, {"engine": "none"}]
+    # It opened up for a plain request.
+    assert [await read(n) for n in (6, 7)] == [{"engine": "none"}, {}]
+
+
 async def test_a_page_in_a_browser_starts_there_next_time(client, site):
     site.answer = {"tier_used": ScrapingTier.PLAYWRIGHT.value}
     for n in range(3):

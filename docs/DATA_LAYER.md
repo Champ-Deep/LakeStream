@@ -123,7 +123,8 @@ limit of 120 a minute. Over it Harbinger is told when to try again, and does.
 - The paid proxy tier is never used here, so a page costs nothing. Only lookups cost money.
 - A page is read the cheapest way that works: `direct`, then `browser`, then `hard`. After two
   pages in a row of a site needed a browser or a stealth engine, the next one starts there.
-  After a week the cheap ways are tried again.
+  After a week the cheap ways are tried again. A site that refused every way twice in a row is
+  spared the stealth engines for 6 hours.
 - A page with text and a search with results are kept for 24 hours. Failures are
   never kept. `"fresh": true` reads again.
 - 120 requests a minute for each key (`DATA_LAYER_RATE_LIMIT`), and 5 pages read

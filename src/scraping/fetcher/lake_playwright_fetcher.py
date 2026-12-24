@@ -60,7 +60,7 @@ class LakePlaywrightFetcher(BaseFetcher):
         if url.lower().endswith(".pdf"):
             return await self._fetch_pdf(url, start)
 
-        if options.engine:
+        if options.engine not in (None, stealth_fallback.NO_ENGINE):
             return await self._fetch_hard(url, options, settings, start)
 
         try:
@@ -163,7 +163,8 @@ class LakePlaywrightFetcher(BaseFetcher):
 
         engine: str | None = None
         # Refused? Give the page a second chance with stronger stealth browsers.
-        if stealth_fallback.should_rescue(status_code, html, blocked, captcha):
+        if options.engine is None and stealth_fallback.should_rescue(
+                status_code, html, blocked, captcha):
             rescued = await stealth_fallback.rescue(
                 url, settings, screenshot=bool(options.capture_screenshot),
                 first=stealth_fallback.first_for(html),

@@ -258,6 +258,7 @@ async def _fetch(monkeypatch, url, rescue_result):
 
 
 @needs_chromium
+@pytest.mark.usefixtures("local_pages")
 async def test_refused_page_is_rescued_and_not_marked_blocked(monkeypatch):
     site = _Site(403, AKAMAI)
     try:
@@ -293,6 +294,7 @@ async def test_a_known_hard_site_skips_the_normal_browser(monkeypatch):
 
 
 @needs_chromium
+@pytest.mark.usefixtures("local_pages")
 async def test_refused_page_stays_blocked_when_every_engine_fails(monkeypatch):
     site = _Site(403, AKAMAI)
     try:
@@ -303,6 +305,7 @@ async def test_refused_page_stays_blocked_when_every_engine_fails(monkeypatch):
 
 
 @needs_chromium
+@pytest.mark.usefixtures("local_pages")
 async def test_normal_page_never_triggers_the_stealth_retry(monkeypatch):
     site = _Site(200, REAL_PAGE)
     try:
@@ -313,6 +316,7 @@ async def test_normal_page_never_triggers_the_stealth_retry(monkeypatch):
 
 
 @needs_chromium
+@pytest.mark.usefixtures("local_pages")
 async def test_403_with_full_real_page_is_kept_without_a_retry(monkeypatch):
     site = _Site(403, BIG_REAL_PAGE)
     try:
