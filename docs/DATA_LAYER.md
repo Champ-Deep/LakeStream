@@ -91,6 +91,23 @@ says `needs_model`. The server logs `data_layer_has_no_model` at each start.
 **One row for each page.** With `one_row_per_page`, a page gives one row about its own subject.
 When the row found is only one entry of a list on that page, the page gives all entries instead.
 
+**The page behind each row.** A list often shows a name and a price, and the rest stands on a page of
+its own. With `"open_rows": true` the address behind each row's name is opened after the lists, and
+fills the columns that are still empty:
+
+```bash
+curl -s localhost:8090/api/v1/datasets -H "$A" -H "$J" -H "Idempotency-Key: $(uuidgen)" -d '{
+  "task": "Books with their price, UPC and description", "urls": ["https://books.toscrape.com/"],
+  "columns": [{"name": "Title"}, {"name": "Price"}, {"name": "UPC"}, {"name": "Description"}],
+  "open_rows": true, "max_rows": 20, "max_pages": 30}'
+```
+
+- Such a value has a `source_url` of its own, next to its words. A value from the list is never replaced.
+- Each page counts for `max_pages`. When that is not enough, `limit_reached` is `row_pages`, and the last rows
+  keep their gaps.
+- A page that is not about the row, such as a sign-in page, fills nothing and says `other_page`.
+- What the model finds on the first pages of a site is used for the others, so these go faster.
+
 **Limits.** 200 pages and 2,000 rows for each dataset, 2 hours, 20 open datasets for each
 product, 2 running at once (`DATA_LAYER_DATASET_RUNS`), one page at a time for each site with a
 pause of a second. When the service restarts, a dataset goes on where it was. Rows and pages

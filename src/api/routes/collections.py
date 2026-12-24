@@ -40,6 +40,7 @@ class StartInput(PlanInput):
     searches: list[Annotated[str, Field(max_length=400)]] = Field(default=[], max_length=10)
     one_row_per_page: bool = False
     follow_pages: bool = True
+    open_rows: bool = False
     max_pages: int = Field(default=20, ge=1, le=200)
     max_rows: int = Field(default=200, ge=1, le=2000)
 
@@ -150,7 +151,10 @@ async def export(request: Request, id: UUID) -> Response:
     out.write("\ufeff")  # Excel reads the file as UTF-8 only with this
     sheet = csv.writer(out)
     titles = [_plain(n) for n in names]
-    sheet.writerow([*titles, "Page", "Read on", *(f"{t}: words on the page" for t in titles)])
+    # Columns that were filled from the pages behind the rows say which page that was.
+    own = [n for n in names if any((r["cells"].get(n) or {}).get("source_url") for r in rows)]
+    sheet.writerow([*titles, "Page", "Read on", *(f"{t}: words on the page" for t in titles),
+                    *(f"{_plain(n)}: its page" for n in own)])
     for row in rows:
         cells = [row["cells"].get(n) or {} for n in names]
         sheet.writerow(
@@ -161,6 +165,7 @@ async def export(request: Request, id: UUID) -> Response:
                     row["source_url"],
                     row["fetched_at"],
                     *(c.get("quote", "") for c in cells),
+                    *((row["cells"].get(n) or {}).get("source_url", "") for n in own),
                 )
             ]
         )

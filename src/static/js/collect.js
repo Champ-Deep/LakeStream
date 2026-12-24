@@ -23,6 +23,7 @@
     timeout: 'The page took too long',
     not_public: 'The address is not on the public web',
     no_rows: 'Nothing on it fits your columns',
+    other_page: 'It is about something else than the row that leads to it',
     needs_model: 'Reading pages like this is not available right now. Tell your admin',
     model_failed: 'We could not work out what is on it. Try again later',
     unreadable: 'The page is built in a way we cannot read',
@@ -75,13 +76,13 @@
           const [before, pages] = await Promise.all([ask(at), ask(`${at}/pages`)]);
           this.task = before.task;
           this.edit(before, pages.data.filter((p) => p.found_by === 'given').map((p) => p.url));
-          Object.assign(this.plan, { max_rows: before.max_rows, max_pages: before.max_pages, follow_pages: before.follow_pages });
+          Object.assign(this.plan, { max_rows: before.max_rows, max_pages: before.max_pages, follow_pages: before.follow_pages, open_rows: before.open_rows });
         } catch (e) { this.error = e.message; }
       },
       edit(plan, urls) {
         const heading = (name) => { const plain = name.replace(/_+/g, ' ').trim(); return plain.charAt(0).toUpperCase() + plain.slice(1); };
         this.plan = {
-          name: plan.name, one_row_per_page: plan.one_row_per_page, follow_pages: true,
+          name: plan.name, one_row_per_page: plan.one_row_per_page, follow_pages: true, open_rows: false,
           columns: plan.columns.map((c) => ({ key: ++this.keys, name: heading(c.name), description: c.description })),
           searches: plan.searches.map((text) => ({ key: ++this.keys, text })),
           pages: urls.join('\n'), max_rows: 200, max_pages: Math.max(20, Math.min(200, urls.length)),
@@ -120,21 +121,27 @@
         if (urls.length > this.plan.max_pages) return `Most pages is lower than the ${urls.length} addresses you gave.`;
         return '';
       },
+      /** Each row costs a page of its own, so the usual limits would leave most rows with gaps. */
+      openRows() {
+        const { open_rows, max_rows, max_pages } = this.plan;
+        if (open_rows && max_rows === 200 && max_pages === 20) Object.assign(this.plan, { max_rows: 50, max_pages: 60 });
+        if (!open_rows && max_rows === 50 && max_pages === 60) Object.assign(this.plan, { max_rows: 200, max_pages: 20 });
+      },
       /** What the start will do, so that nobody has to guess. */
       reads() {
         const urls = addressesIn(this.plan.pages).length;
         const searches = this.plan.searches.filter((s) => s.text.trim().length > 1).length;
         const from = [urls && count(urls, 'address', 'addresses'), searches && `what ${count(searches, 'search', 'searches')} ${searches === 1 ? 'finds' : 'find'}`].filter(Boolean).join(' and ');
-        const most = this.plan.follow_pages || searches ? this.plan.max_pages : Math.min(urls, this.plan.max_pages);
-        return `Reads up to ${count(most, 'page')}, starting with ${from}. No step is paid.`;
+        const most = this.plan.follow_pages || this.plan.open_rows || searches ? this.plan.max_pages : Math.min(urls, this.plan.max_pages);
+        return `Reads up to ${count(most, 'page')}, starting with ${from}${this.plan.open_rows ? ', then the page behind each row' : ''}. No step is paid.`;
       },
       async start() {
         if (this.starting || this.missing()) return;
         this.starting = true;
         this.error = null;
-        const { name, one_row_per_page, follow_pages, max_rows, max_pages } = this.plan;
+        const { name, one_row_per_page, follow_pages, open_rows, max_rows, max_pages } = this.plan;
         const body = {
-          task: this.task.trim(), name: name.trim(), one_row_per_page, follow_pages, max_rows, max_pages,
+          task: this.task.trim(), name: name.trim(), one_row_per_page, follow_pages, open_rows, max_rows, max_pages,
           columns: this.plan.columns.filter((c) => c.name.trim()).map((c) => ({ name: c.name.trim(), description: c.description.trim() })),
           searches: this.plan.searches.map((s) => s.text.trim()).filter((text) => text.length > 1),
           urls: addressesIn(this.plan.pages),
@@ -171,11 +178,13 @@
         if (this.loading) return;
         this.loading = true;
         try {
-          const before = this.data?.watch;
+          const [before, wasGoing] = [this.data?.watch, this.going()];
           this.data = await ask(`/${id}`);
           // A check that ended can have changed any row.
           if (before?.checking && !this.data.watch?.checking) await this.fresh();
-          await this.loadRows();
+          // Rows that are already here get more columns while their own pages are read.
+          if (this.data.open_rows && wasGoing && this.rows.length) await this.reload();
+          else await this.loadRows();
           if (this.tab === 'pages' || this.going() || this.data.pages_failed) this.pages = (await ask(`/${id}/pages`)).data;
           this.error = null;
         } catch (e) { this.error = e.message; }
@@ -188,6 +197,16 @@
       async fresh() {
         [this.rows, this.cursor, this.changes] = [[], '', null];
         if (this.tab === 'changes') await this.loadChanges();
+      },
+      async reload() {
+        const rows = [];
+        for (let cursor = ''; cursor !== null;) {
+          const part = await ask(`/${id}/rows?cursor=${encodeURIComponent(cursor)}`);
+          rows.push(...part.data);
+          if (part.next_cursor) this.cursor = part.next_cursor;
+          cursor = part.next_cursor;
+        }
+        this.rows = rows;
       },
       async loadRows() {
         const known = new Set(this.rows.map((row) => row.id));
@@ -217,6 +236,7 @@
         if (c.status !== 'done') return '';
         if (c.limit_reached === 'rows') return `It stopped at your limit of ${count(c.max_rows, 'row')}. There may be more to find.`;
         if (c.limit_reached === 'pages') return `It stopped at your limit of ${count(c.max_pages, 'page')}. There may be more to find.`;
+        if (c.limit_reached === 'row_pages') return `It reached your limit of ${count(c.max_pages, 'page')} before every row's own page was opened, so some rows have gaps.`;
         if (c.limit_reached === 'time') return 'It stopped at the time limit. There may be more to find.';
         return '';
       },
@@ -276,7 +296,7 @@
       pageWord(page) {
         if (page.status === 'waiting') return 'Waiting';
         if (page.status === 'failed') return PAGE_PROBLEMS[page.problem] ?? 'The page could not be read';
-        return count(page.rows, 'row');
+        return page.found_by === 'row' ? 'Added to a row' : count(page.rows, 'row');
       },
 
       /** The sites with pages that gave nothing, and why, most pages first. */
