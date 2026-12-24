@@ -64,7 +64,8 @@ def _name_request(request: Request) -> None:
 
 
 def _check_size(request: Request) -> None:
-    length = request.headers.get("content-length", "")
+    # Over HTTP/1.1 a request with neither header has no body.
+    length = request.headers.get("content-length", "0")
     if not length.isdigit() or "transfer-encoding" in request.headers:
         raise ApiError("invalid_request", "A Content-Length header is required")
     if int(length) > MAX_BODY:

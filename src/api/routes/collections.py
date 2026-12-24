@@ -109,6 +109,38 @@ async def stop(request: Request, id: UUID) -> dict[str, Any]:
         raise _told(e) from e
 
 
+class WatchInput(_Body):
+    every: Literal["day", "week", "month"]
+
+
+@router.post("/{id}/watch")
+async def watch(request: Request, id: UUID, body: WatchInput) -> dict[str, Any]:
+    """Read its pages again every day, week or month, and note what changed."""
+    _, _, look_for = _who(request)
+    try:
+        return await collect.watch(await get_pool(), look_for, id, body.every)
+    except collect.CollectError as e:
+        raise _told(e) from e
+
+
+@router.post("/{id}/watch/check")
+async def check_now(request: Request, id: UUID) -> dict[str, Any]:
+    _, _, look_for = _who(request)
+    try:
+        return await collect.check(await get_pool(), look_for, id)
+    except collect.CollectError as e:
+        raise _told(e) from e
+
+
+@router.post("/{id}/watch/stop")
+async def unwatch(request: Request, id: UUID) -> dict[str, Any]:
+    _, _, look_for = _who(request)
+    try:
+        return await collect.unwatch(await get_pool(), look_for, id)
+    except collect.CollectError as e:
+        raise _told(e) from e
+
+
 @router.get("/{id}/export.csv")
 async def export(request: Request, id: UUID) -> Response:
     """Every row as a spreadsheet, each with its page and the words it was read from."""
@@ -158,7 +190,7 @@ def _plain(value: str) -> str:
 async def get_part(
     request: Request,
     id: UUID,
-    what: Literal["rows", "pages"],
+    what: Literal["rows", "pages", "changes"],
     cursor: Cursor = "",
 ) -> dict[str, Any]:
     _, _, look_for = _who(request)

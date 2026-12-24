@@ -184,7 +184,7 @@ async def test_a_value_that_went_missing_keeps_its_last_one(pool, web, ask, watc
 
 
 async def test_check_now_and_stop(client, pool, web, ask, watched):  # noqa: F811
-    await ask(watched, "/check", "post")
+    assert (await ask(watched, "/check", "post"))["checking"] is True  # due counts too
     await watches.tick()
     assert (await ask(watched))["checking"] is True
     await ask(watched, "/check", "post")  # one is under way: nothing more to do
@@ -238,6 +238,13 @@ async def test_a_watch_belongs_to_its_product(client, watched):
     for part in ("", "/check", "/stop"):
         refused(await client.post(f"/api/v1/datasets/{watched}/watch{part}", headers=as_other,
                                   json={} if part == "" else None), 404, "not_found")
+
+
+async def test_an_empty_post_needs_no_length(client, watched):
+    request = client.build_request("POST", f"/api/v1/datasets/{watched}/watch/stop",
+                                   headers={"Idempotency-Key": "k"})
+    del request.headers["content-length"]
+    assert (await client.send(request)).status_code == 200
 
 
 async def test_no_key_no_checks(pool, ask, watched):

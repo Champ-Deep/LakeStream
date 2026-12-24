@@ -31,6 +31,7 @@ KEEP_CHANGES = 90  # days
 
 _WATCH = """
 SELECT w.*, d.product, d.name,
+       w.run_id IS NOT NULL OR w.status = 'active' AND w.next_at <= now() AS checking,
        (SELECT count(*) FROM watch_rows r WHERE r.dataset_id = w.dataset_id
         AND gone_at IS NULL) AS rows,
        (SELECT to_jsonb(c) FROM watch_checks c WHERE c.dataset_id = w.dataset_id
@@ -50,7 +51,7 @@ def _view(row: Any) -> dict[str, Any]:
     active = row["status"] == "active"
     return {
         "dataset_id": str(row["dataset_id"]), "every": row["every"], "status": row["status"],
-        "problem": row["problem"], "checking": row["run_id"] is not None,
+        "problem": row["problem"], "checking": row["checking"],
         "pages": len(row["urls"]), "rows": row["rows"], "key_columns": list(row["key_columns"]),
         "last_check": _check(row["last_check"]) if row["last_check"] else None,
         "next_check_at": datasets.when(row["next_at"]) if active else None,
@@ -153,7 +154,7 @@ async def check_now(key: Key, given: str) -> dict[str, Any]:
         watch = await _find(conn, key, given)
         if watch["status"] != "active":
             raise ApiError("invalid_request", "This dataset is not watched any more")
-        if watch["run_id"] is None and not await conn.fetchval(
+        if not watch["checking"] and not await conn.fetchval(
                 "UPDATE watches SET next_at = now() WHERE dataset_id = $1 AND NOT EXISTS ("
                 "SELECT 1 FROM watch_checks WHERE dataset_id = $1 "
                 "AND at > now() - make_interval(mins => $2)) RETURNING true",

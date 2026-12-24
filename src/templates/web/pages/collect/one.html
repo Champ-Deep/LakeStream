@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ name }} - LakeStream{% endblock %}
 {% block content %}
-<script src="/static/js/collect.js?v=1"></script>
+<script src="/static/js/collect.js?v=2"></script>
 <div x-data="collectOne({{ id | tojson | forceescape }})" @keydown.escape.window="close()">
   <a href="/collect" class="-ml-2 inline-flex min-h-[2.75rem] items-center gap-1.5 px-2 text-sm text-slate-500 hover:text-navy dark:text-gray-400 dark:hover:text-white"><i data-lucide="arrow-left" class="h-4 w-4"></i> Collections</a>
 
@@ -22,18 +22,37 @@
   <div x-show="data" x-cloak class="mt-6 rounded-xl border border-slate-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-900 sm:p-5">
     <div class="flex flex-wrap items-center gap-x-8 gap-y-3" role="status">
       <span class="collect-status" :data-status="data?.status" x-text="statusWord(data?.status)"></span>
-      <span class="text-sm"><strong class="text-base tabular-nums" x-text="(data?.rows ?? 0).toLocaleString('en')"></strong> <span x-text="data?.rows === 1 ? 'row' : 'rows'"></span></span>
+      <span class="text-sm"><strong class="text-base tabular-nums" x-text="total().toLocaleString('en')"></strong> <span x-text="total() === 1 ? 'row' : 'rows'"></span></span>
       <span class="text-sm"><strong class="text-base tabular-nums" x-text="data?.pages_read"></strong> of <span class="tabular-nums" x-text="data?.pages"></span> pages read</span>
       <button type="button" x-show="data?.pages_failed" @click="show('pages')" class="text-sm underline decoration-slate-300 underline-offset-4 hover:decoration-current"><span x-text="count(data?.pages_failed, 'page')"></span> could not be used</button>
       <span class="text-sm text-slate-500 dark:text-gray-400" x-show="going() && lastPage" x-text="`Last read: ${host(lastPage)}`"></span>
     </div>
     <div class="mt-4 h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-gray-700" x-show="going()" aria-hidden="true"><div class="collect-bar h-full rounded-full bg-brand-red transition-[width] duration-700" :style="`width:${progress()}%`"></div></div>
     <p class="mt-3 max-w-[90ch] text-sm text-slate-600 dark:text-gray-300" x-show="note()" x-text="note()"></p>
+
+    <div x-show="!going() && (watched() || data?.watch || data?.rows)" class="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-slate-200 pt-4 dark:border-gray-700">
+      <div class="min-w-0 flex-1 basis-72 text-sm">
+        <p class="font-semibold" x-text="watched() ? `Kept up to date ${every[data.watch.every]}` : 'Keep this up to date'"></p>
+        <p class="mt-1 max-w-[80ch] text-slate-600 dark:text-gray-300" role="status" x-show="lastCheck()" x-text="lastCheck()"></p>
+        <p class="mt-1 text-slate-500 dark:text-gray-400" x-show="watched() && !data.watch.checking" x-text="watched() ? `Next check on ${when(data.watch.next_check_at)}` : ''"></p>
+        <p class="mt-1 max-w-[80ch] text-slate-500 dark:text-gray-400" x-show="!data?.watch">We read the same pages again and tell you which rows are new, changed or gone.</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <div class="flex rounded-lg bg-slate-200/70 p-1 dark:bg-gray-800" role="group" aria-label="How often">
+          <template x-for="(words, name) in every" :key="name">
+            <button type="button" class="collect-tab" :aria-pressed="watched() && data.watch.every === name" :disabled="asking" @click="setWatch('watch', { every: name })" x-text="words[0].toUpperCase() + words.slice(1)"></button>
+          </template>
+        </div>
+        <button type="button" class="btn-secondary" x-show="watched()" :disabled="asking || data?.watch?.checking" @click="setWatch('watch/check')">Check now</button>
+        <button type="button" class="btn-secondary" x-show="watched()" :disabled="asking" @click="setWatch('watch/stop')">Stop checking</button>
+      </div>
+    </div>
   </div>
 
   <div x-show="data" x-cloak class="mt-6 flex flex-wrap items-center gap-3">
     <div role="tablist" aria-label="What to show" class="flex rounded-lg bg-slate-200/70 p-1 dark:bg-gray-800">
       <button type="button" role="tab" :aria-selected="tab === 'rows'" @click="show('rows')" class="collect-tab">Rows</button>
+      <button type="button" role="tab" x-show="data?.watch" :aria-selected="tab === 'changes'" @click="show('changes')" class="collect-tab">Changes</button>
       <button type="button" role="tab" :aria-selected="tab === 'pages'" @click="show('pages')" class="collect-tab">Pages</button>
     </div>
     <label x-show="tab === 'rows' && rows.length" class="relative min-w-[12rem] flex-1 sm:max-w-xs"><span class="sr-only">Find in these rows</span>
@@ -84,9 +103,36 @@
       </template>
     </ul>
     <div class="mt-4 flex flex-wrap items-center gap-4" x-show="rows.length">
-      <p class="text-sm text-slate-500 dark:text-gray-400" x-text="find.trim() ? `${count(matching().length, 'row')} found` : `Showing ${shown().length.toLocaleString('en')} of ${(data?.rows ?? 0).toLocaleString('en')}`"></p>
+      <p class="text-sm text-slate-500 dark:text-gray-400" x-text="find.trim() ? `${count(matching().length, 'row')} found` : `Showing ${shown().length.toLocaleString('en')} of ${total().toLocaleString('en')}`"></p>
       <button type="button" class="btn-secondary" x-show="shown().length < matching().length" @click="room += 100">Show 100 more</button>
     </div>
+  </section>
+
+  <section x-show="data && tab === 'changes'" x-cloak class="mt-4" aria-label="Changes">
+    <p x-show="changes && !changes.length" class="rounded-xl border border-dashed border-slate-300 px-6 py-14 text-center text-slate-500 dark:border-gray-700 dark:text-gray-400" x-text="data?.watch?.last_check ? 'Nothing has changed so far.' : 'Changes show up here after the first check.'"></p>
+    <ul x-show="changes?.length" class="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white dark:divide-gray-800 dark:border-gray-700 dark:bg-gray-900">
+      <template x-for="change in changes ?? []" :key="change.id">
+        <li class="grid gap-x-6 gap-y-2 px-4 py-4 text-sm lg:grid-cols-[6rem_minmax(0,2fr)_minmax(0,3fr)_9rem]">
+          <span><span class="collect-change" :data-kind="change.kind" x-text="changeWord(change.kind)"></span></span>
+          <span class="break-words font-semibold" x-text="changeName(change)"></span>
+          <dl class="min-w-0 space-y-1">
+            <template x-for="column in changeColumns(change)" :key="column">
+              <div class="flex flex-wrap items-baseline gap-x-2">
+                <dt class="text-slate-500 dark:text-gray-400" x-text="column"></dt>
+                <dd class="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                  <span x-show="change.kind === 'changed'" class="break-words text-slate-500 line-through dark:text-gray-400" x-text="change.before?.[column]?.value ?? ''"></span>
+                  <span x-show="change.kind === 'changed'" class="text-slate-400"><span aria-hidden="true">&rarr;</span><span class="sr-only">is now</span></span>
+                  <button type="button" class="min-w-0 break-words text-left underline decoration-slate-300 decoration-dotted underline-offset-4 hover:decoration-current"
+                    @click="open({ cells: change.after ?? change.before, source_url: change.source_url, fetched_at: change.after && change.at }, column, $el)" x-text="(change.after ?? change.before)[column]?.value"></button>
+                </dd>
+              </div>
+            </template>
+          </dl>
+          <time class="text-slate-500 dark:text-gray-400 lg:text-right" :datetime="change.at" x-text="day(change.at)"></time>
+        </li>
+      </template>
+    </ul>
+    <button type="button" class="btn-secondary mt-4" x-show="moreChanges" @click="loadChanges(moreChanges).catch((e) => error = e.message)">Show older changes</button>
   </section>
 
   <section x-show="data && tab === 'pages'" x-cloak class="mt-4" aria-label="Pages">
@@ -114,7 +160,7 @@
       <blockquote class="mt-2 break-words rounded-lg bg-slate-100 p-4 text-sm leading-relaxed dark:bg-gray-800" x-html="proof()"></blockquote>
       <p class="mt-6 text-sm font-semibold">The page</p>
       <a :href="cell?.row.source_url" target="_blank" rel="noopener noreferrer nofollow" class="mt-1 block break-all text-sm underline decoration-slate-300 underline-offset-4 hover:decoration-current" x-text="cell?.row.source_url"></a>
-      <p class="mt-2 text-sm text-slate-500 dark:text-gray-400" x-text="cell ? `Read on ${when(cell.row.fetched_at)}` : ''"></p>
+      <p class="mt-2 text-sm text-slate-500 dark:text-gray-400" x-text="cell?.row.fetched_at ? `Read on ${when(cell.row.fetched_at)}` : ''"></p>
     </div>
   </div>
 </div>

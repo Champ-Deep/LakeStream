@@ -1096,7 +1096,7 @@ components:
           type: [string, "null"]
           enum: [no_rows, no_key, null]
           description: "Why it stopped by itself. no_rows: five checks in a row found nothing. no_key: the product has no working key any more."
-        checking: { type: boolean, description: True while the pages are being read. }
+        checking: { type: boolean, description: True from the moment a check is due until it has ended. }
         pages: { type: integer, description: Pages it starts from. }
         rows: { type: integer, description: Rows as last seen. }
         key_columns: { type: array, items: { type: string }, description: The columns that tell one row from another. }

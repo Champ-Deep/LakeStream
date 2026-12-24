@@ -30,6 +30,7 @@ class DataLayer:
         self.datasets: dict[str, dict] = {}
         self.started: dict[str, str] = {}
         self.keys: set[str] = set()
+        self.watches: dict[str, dict] = {}
         self.calls = 0
         self.broken: httpx.Response | None = None
         self.rows = [{"Plan": ("Basic", "Basic $5"), "=Price": ("$5", "Basic $5")}]
@@ -61,6 +62,21 @@ class DataLayer:
             )
             return httpx.Response(202, json=self.datasets[id])
         _, _, id, *part = path.split("/")
+        if part == ["watch"] and request.method == "POST":
+            every = json.loads(request.content)["every"]
+            self.datasets[id]["watched"] = every
+            self.watches[id] = {"every": every, "status": "active", "checking": False}
+        if part == ["watch", "check"]:
+            self.watches[id]["checking"] = True
+        if part == ["watch", "stop"]:
+            self.datasets[id]["watched"] = None
+            self.watches[id]["status"] = "stopped"
+        if part[:1] == ["watch"] and part[1:] in ([], ["check"], ["stop"]):
+            if id not in self.watches:
+                return httpx.Response(404, json={"error": "Not watched", "code": "not_found"})
+            return httpx.Response(200, json=self.watches[id])
+        if part[:1] == ["watch"]:
+            return httpx.Response(200, json={"data": [{"from": part[1]}], "next_cursor": None})
         if part == ["cancel"]:
             self.datasets[id]["status"] = "cancelled"
         if part == ["rows"]:
@@ -128,10 +144,17 @@ async def test_only_its_owner_and_an_admin_reach_a_collection(pool, layer, ann):
         ("GET", f"/{id}/rows"),
         ("GET", f"/{id}/pages"),
         ("GET", f"/{id}/export.csv"),
+        ("GET", f"/{id}/changes"),
+        ("POST", f"/{id}/watch"),
+        ("POST", f"/{id}/watch/check"),
+        ("POST", f"/{id}/watch/stop"),
         ("POST", f"/{id}/stop"),
     ]
+    every = {"every": "day"}
     for method, path in ways:
-        assert (await colleague.http.request(method, f"/api/collections{path}")).status_code == 404
+        answer = await colleague.http.request(method, f"/api/collections{path}", json=every)
+        assert answer.status_code == 404
+    assert not layer.watches
     assert layer.datasets[id]["status"] == "running"
     assert (await colleague.http.get("/api/collections")).json() == {"collections": []}
     assert (await colleague.http.get(f"/collect/{id}")).status_code in (302, 303, 404)
@@ -139,7 +162,8 @@ async def test_only_its_owner_and_an_admin_reach_a_collection(pool, layer, ann):
     [listed] = (await admin.http.get("/api/collections")).json()["collections"][:1]
     assert listed["id"] == id and listed["by"]
     for method, path in ways:
-        assert (await ann.http.request(method, f"/api/collections{path}")).status_code == 200
+        answer = await ann.http.request(method, f"/api/collections{path}", json=every)
+        assert answer.status_code == 200, (path, answer.text)
     assert layer.datasets[id]["status"] == "cancelled"
 
 
@@ -164,6 +188,38 @@ async def test_a_person_has_a_few_open_at_once_and_others_are_not_held_up(pool, 
     refused = await _start(ann)
     assert refused.status_code == 429 and "Let one finish" in refused.json()["detail"]
     assert (await _start(await _member(pool, ann.org_id))).status_code == 202
+
+
+async def test_a_watched_collection_shows_its_latest_rows(ann, layer):
+    id = (await _start(ann)).json()["id"]
+    at = f"/api/collections/{id}"
+    layer.datasets[id]["status"] = "done"
+    assert (await ann.http.get(at)).json()["watch"] is None
+    assert "from" not in (await ann.http.get(f"{at}/rows")).json()["data"][0]
+
+    watched = (await ann.http.post(f"{at}/watch", json={"every": "week"})).json()
+    assert watched["watch"]["every"] == "week"  # and not the "not watched" of a second ago
+    assert (await ann.http.get("/api/collections")).json()["collections"][0]["watched"] == "week"
+    assert (await ann.http.get(f"{at}/rows")).json()["data"] == [{"from": "rows"}]
+    assert (await ann.http.get(f"{at}/changes")).json()["data"] == [{"from": "changes"}]
+    assert (await ann.http.post(f"{at}/watch/check")).json()["watch"]["checking"] is True
+    assert (await ann.http.post(f"{at}/watch/stop")).json()["watch"]["status"] == "stopped"
+    assert (await ann.http.post(f"{at}/watch", json={"every": "hour"})).status_code == 422
+
+
+async def test_a_person_keeps_a_few_up_to_date(pool, ann, layer, monkeypatch):
+    monkeypatch.setattr(collect, "WATCHED_FOR_EACH", 1)
+    admin = await _member(pool, is_admin=True)
+    one, two = [(await _start(ann)).json()["id"] for _ in range(2)]
+
+    async def watch(who, id, every="day"):
+        return await who.http.post(f"/api/collections/{id}/watch", json={"every": every})
+
+    assert (await watch(ann, one)).status_code == 200
+    assert (await watch(ann, one, "month")).status_code == 200  # the same one, less often
+    for who in (ann, admin):
+        refused = await watch(who, two)
+        assert refused.status_code == 429 and "Stop one" in refused.json()["detail"]
 
 
 async def test_a_page_cannot_put_a_formula_in_the_spreadsheet(ann, layer):
