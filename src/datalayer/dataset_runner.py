@@ -254,16 +254,16 @@ class _Run:
         if seen["problem"] and not (seen["problem"] == "no_text" and seen["html"]):
             return seen, None
         page = await asyncio.to_thread(extract.read, seen["html"], url)
-        if seen["source"] == "direct" and site not in self.no_script and (
-                empty := mapping.awaited(names, page)):
+        if seen["source"] == "direct" and site not in self.no_script and mapping.awaited(
+                names, page):
             await asyncio.sleep(SITE_PAUSE)
             again = await service.read_and_count(url, PAGE_SECONDS, browser=True)
-            if not again["problem"]:
-                full = await asyncio.to_thread(extract.read, again["html"], url)
-                if mapping.awaited(names, full) < empty and full.groups:
-                    seen, page = again, full
-                else:
-                    self.no_script.add(site)
+            full = None if again["problem"] else await asyncio.to_thread(
+                extract.read, again["html"], url)
+            if full and mapping.is_fuller(names, page, full):
+                seen, page = again, full
+            else:
+                self.no_script.add(site)
         return seen, page
 
     async def _read(

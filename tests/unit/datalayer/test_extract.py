@@ -519,7 +519,8 @@ def test_what_a_person_ticks_or_folds_out_is_an_entry(entry):
 
 @pytest.mark.parametrize("said, value", [
     ("total downloads: 22{} 000", "221 000"), ("Downloads: many, {}", "many, 1"),
-    ("Acme: tool {}", "Acme: tool 1")])
+    ("Acme: tool {}", "Acme: tool 1"), ("From: ${}", "From: $1"),
+    ("Downloads from: {}", "Downloads from: 1"), ("Downloads 1: {}", "Downloads 1: 1")])
 async def test_a_label_in_every_value_is_left_out(brain, said, value):
     page = read("<table><tr><th>Package</th><th>Downloads</th></tr>" + "".join(
         f"<tr><td>pack {i}</td><td>{said.format(i)}</td></tr>" for i in range(4)) + "</table>", URL)
@@ -527,6 +528,24 @@ async def test_a_label_in_every_value_is_left_out(brain, said, value):
     rows, _ = await rows_of(job("Package", "Downloads"), "s", page, "")
     assert values(rows)[1] == {"Package": "pack 1", "Downloads": value}
     assert said.format(1) in rows[1]["Downloads"].quote
+
+
+def test_a_heading_right_below_the_names_is_no_name():
+    page = read("<table><tr><th>Plan</th><th>Price</th></tr><tr><th colspan=2>For teams</th></tr>"
+                "<tr><td>Basic</td><td>$5</td></tr><tr><td>Pro</td><td>$9</td></tr></table>", URL)
+    assert [g.names for g in page.groups if g.names] == [("Plan", "Price")]
+    assert len(page.groups[0].rows) == 2
+
+
+def test_a_long_table_far_down_the_page_is_kept():
+    def one(n: int, rows: int) -> str:
+        return f"<table><tr><th>A{n}</th><th>B{n}</th></tr>" + "".join(
+            f"<tr><td>row {i}</td><td>{i}</td></tr>" for i in range(rows)) + "</table>"
+
+    page = read("".join(one(n, rows) for n, rows in enumerate((3, 2, 4, 2, 30, 20))), URL)
+    assert [(g.names, len(g.rows)) for g in page.groups if g.names] == [
+        (("A0", "B0"), 3), (("A4", "B4"), 30), (("A5", "B5"), 20)]
+    assert page.sizes["A1", "B1"] == 2
 
 
 def test_filters_beside_a_list_are_no_list():
