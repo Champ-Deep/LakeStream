@@ -667,7 +667,7 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
-          example: { error: "url: this address is not on the public web", code: invalid_request, field: url, request_id: req_01JFV7M2Q8 }
+          example: { error: "This address is not on the public web: http://localhost/", code: invalid_request, field: url, request_id: req_01JFV7M2Q8 }
     Unauthorized:
       description: No key, or a key that is unknown, expired or revoked. For an event, a signature that is missing, wrong or too old.
       content:

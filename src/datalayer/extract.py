@@ -441,7 +441,7 @@ def _tokens(text: str) -> set[str]:
     return set(re.findall(r"\w+", text.lower()))
 
 
-def _same_thing(name: Cell | None, subject: Cell | None) -> bool:
+def same_thing(name: Cell | None, subject: Cell | None) -> bool:
     """Whether a name is that of the page's subject, give or take a few words."""
     if name is None or subject is None:
         return True
@@ -462,9 +462,9 @@ def _subject_data(data: list[tuple[str, Group]], subject: Cell | None,
         for row in group.rows:
             name = row.get("name") or row.get("headline") or row.get("title")
             if kind in _OF_THE_SITE:
-                if path in ("", "/") or name and _same_thing(name, subject):
+                if path in ("", "/") or name and same_thing(name, subject):
                     of_the_site.append(row)
-            elif _same_thing(name, subject) and (name or len(group.rows) == 1):
+            elif same_thing(name, subject) and (name or len(group.rows) == 1):
                 return row
     return of_the_site[0] if of_the_site else {}
 
@@ -477,7 +477,7 @@ def _merged(groups: list[Group], subject: Cell | None) -> dict[str, Cell]:
     out: dict[str, Cell] = {}
     doubted = set()
     for row in (g.rows[0] for g in groups if g.rows):
-        if any(k.lower() in _NAMES and not _same_thing(c, subject) for k, c in row.items()):
+        if any(k.lower() in _NAMES and not same_thing(c, subject) for k, c in row.items()):
             continue
         for key, cell in row.items():
             if out.setdefault(key, cell).value != cell.value:

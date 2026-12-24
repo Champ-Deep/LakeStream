@@ -111,8 +111,8 @@ class Settings(BaseSettings):
     data_layer_treg_url: str = "https://treg.to"
     # The language model that plans datasets and reads pages with no clear structure: any
     # OpenAI-style server of our own, such as http://model:8080/v1. Its calls are not under
-    # the spend caps, so never put one here that bills for each call. Empty = datasets work
-    # on pages whose own names fit the columns, and other pages say needs_model.
+    # the spend caps, so never put one here that bills for each call. Datasets need it: without
+    # it nothing is planned, and only pages whose own names fit the columns give rows.
     data_layer_model_url: str = ""
     data_layer_model: str = ""
     data_layer_model_key: str = ""
