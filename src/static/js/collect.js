@@ -1,6 +1,6 @@
 /* The Collect screens: a task in, rows with their proof out. */
 (() => {
-  const count = (n, one) => `${(n ?? 0).toLocaleString('en')} ${n === 1 ? one : `${one}s`}`;
+  const count = (n, one, many = `${one}s`) => `${(n ?? 0).toLocaleString('en')} ${n === 1 ? one : many}`;
   const day = (value) => new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
   const when = (value) => new Date(value).toLocaleString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
   const host = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; } };
@@ -120,6 +120,14 @@
         if (urls.length > this.plan.max_pages) return `Most pages is lower than the ${urls.length} addresses you gave.`;
         return '';
       },
+      /** What the start will do, so that nobody has to guess. */
+      reads() {
+        const urls = addressesIn(this.plan.pages).length;
+        const searches = this.plan.searches.filter((s) => s.text.trim().length > 1).length;
+        const from = [urls && count(urls, 'address', 'addresses'), searches && `what ${count(searches, 'search', 'searches')} ${searches === 1 ? 'finds' : 'find'}`].filter(Boolean).join(' and ');
+        const most = this.plan.follow_pages || searches ? this.plan.max_pages : Math.min(urls, this.plan.max_pages);
+        return `Reads up to ${count(most, 'page')}, starting with ${from}. No step is paid.`;
+      },
       async start() {
         if (this.starting || this.missing()) return;
         this.starting = true;
@@ -168,7 +176,7 @@
           // A check that ended can have changed any row.
           if (before?.checking && !this.data.watch?.checking) await this.fresh();
           await this.loadRows();
-          if (this.tab === 'pages' || this.going()) this.pages = (await ask(`/${id}/pages`)).data;
+          if (this.tab === 'pages' || this.going() || this.data.pages_failed) this.pages = (await ask(`/${id}/pages`)).data;
           this.error = null;
         } catch (e) { this.error = e.message; }
         this.loading = false;
@@ -269,6 +277,16 @@
         if (page.status === 'waiting') return 'Waiting';
         if (page.status === 'failed') return PAGE_PROBLEMS[page.problem] ?? 'The page could not be read';
         return count(page.rows, 'row');
+      },
+
+      /** The sites with pages that gave nothing, and why, most pages first. */
+      gaps() {
+        const found = {};
+        for (const page of this.pages.filter((p) => p.status === 'failed')) {
+          const gap = found[`${host(page.url)} ${page.problem}`] ??= { host: host(page.url), why: this.pageWord(page), pages: 0 };
+          gap.pages += 1;
+        }
+        return Object.values(found).sort((a, b) => b.pages - a.pages);
       },
 
       names() { return this.data?.columns.map((c) => c.name) ?? []; },

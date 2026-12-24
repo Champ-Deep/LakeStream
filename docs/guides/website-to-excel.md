@@ -1,0 +1,67 @@
+# Get data from a website into Excel
+
+This guide turns a shop's product list into a spreadsheet, without code. It uses
+[books.toscrape.com](https://books.toscrape.com), a site made for practice, so you can follow every
+step. You need LakeStream running with [the Collect screen](../DATA_LAYER.md#the-collect-screen).
+
+## If the page has one plain table
+
+You may not need LakeStream. In Excel for Windows, open **Data**, then **From Web**, and paste the
+address. That works well for a single table that is part of the page. It gets hard when the list
+goes on over many pages, when it is made of cards instead of a table, or when the site builds the
+page with scripts.
+
+## 1. Say what you want
+
+Open **Collect** and write what each row is, and what you want to know about it:
+
+> Every book on https://books.toscrape.com: title, price and whether it is in stock
+
+Then select **Make a plan**.
+
+![The Collect screen with a box for the question](../images/collect-ask.jpg)
+
+## 2. Check the plan
+
+LakeStream shows the columns, the pages it starts from and its limits. Nothing has been read yet. The
+first column names what a row is about. For this site, set **Most pages** to 5: each page
+has 20 books. **Go on to the next page of a list** is on already.
+
+![The plan with three columns, the page to read and the limits](../images/collect-plan.jpg)
+
+Select **Start collecting**. In our test, 100 books from 5 pages took about half a minute after the start.
+
+## 3. Check a few values
+
+Select a price. You see the words it was read from and the page. Do this for a few rows in different
+places before you use the table. LakeStream drops values that are not on the page, but it can still
+take one from the wrong column.
+
+![A price with the words around it on the page](../images/source.jpg)
+
+## 4. Open it in Excel
+
+Select **Download CSV** and open the file. It has your columns, the page, when it was read, and the
+words behind each value. A price stays as the site writes it, such as `£51.77`. To calculate with it,
+use **Find and Replace** in Excel to remove the currency sign.
+
+## 5. Keep it up to date
+
+Choose **Every day**, **Every week** or **Every month** under **Keep this up to date**. The same pages are read
+again, and **Changes** lists what is new, changed or gone, with the old and the new value. The next
+**Download CSV** has the latest rows.
+
+![The list of changes with old and new prices](../images/collect-changes.jpg)
+
+The practice site never changes, so for this picture we altered three of the stored rows first.
+
+## When it does not work
+
+| What you see under **Pages** | What to do |
+| --- | --- |
+| The site does not let us read it | The site refuses programs. Look for the same data on another site, or ask its owner. |
+| Nothing on it fits your columns | Give the address of the list itself, not the home page, or use the words the page uses. |
+| Reading pages like this is not available right now | The server has no language model. Its admin can connect one. |
+
+Before you collect from a site, read its terms. Lists with people's names and addresses fall under
+privacy law in many countries.

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Collect - LakeStream{% endblock %}
 {% block content %}
-<script src="/static/js/collect.js?v=2"></script>
+<script src="/static/js/collect.js?v=3"></script>
 {% if not ready %}
 <h1 class="text-2xl font-bold tracking-tight sm:text-3xl">Collecting is not set up yet</h1>
 <p class="mt-3 max-w-[70ch] text-slate-500 dark:text-gray-400">An admin has to connect this server to its data layer first. The guide for the server says how. You can still scrape a site from the dashboard.</p>
@@ -112,7 +112,7 @@
       <p x-show="error" x-cloak x-text="error" role="alert" class="notice-error mt-6"></p>
       <div class="sticky bottom-0 -mx-4 mt-8 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-200 bg-slate-50 px-4 py-4 dark:border-gray-800 dark:bg-gray-950 sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10">
         <button type="submit" class="btn-primary" :disabled="starting || !!missing()" x-text="starting ? 'Starting' : 'Start collecting'"></button>
-        <p class="text-sm text-slate-500 dark:text-gray-400" x-text="missing()"></p>
+        <p class="text-sm text-slate-500 dark:text-gray-400" x-text="missing() || reads()"></p>
       </div>
     </form>
   </template>

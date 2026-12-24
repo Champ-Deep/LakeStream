@@ -120,7 +120,9 @@ and `POST /watch/stop` ends it. What to expect:
   of a watch 30 days after it stopped. The latest rows stay for as long as it is active.
 - Nothing is sent to anybody: ask for the changes when you want them.
 
-**The Collect screen.** LakeStream's own web app does all this without code: a task, a plan to
+### The Collect screen
+
+LakeStream's own web app does all this without code: a task, a plan to
 check, and a table where each value opens the words it came from. The web app and the data layer
 are two services, so give the web app its own key and address in its `.env`, then restart it:
 
