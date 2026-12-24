@@ -1,16 +1,15 @@
 """Inbound API protection (v2.1): rate limiting + usage metering.
 
-Two middlewares with different placement:
+Two middlewares:
 
-- RateLimitMiddleware — OUTER (cheap): Redis fixed-window per minute keyed by
-  API key (hashed) or client IP. 429 + Retry-After before any auth/DB work.
+- RateLimitMiddleware: after auth. Redis fixed-window per minute for each API key,
+  signed-in user or, for anybody else, client address. 429 + Retry-After.
   Fails open if Redis is unreachable.
-- UsageMeteringMiddleware — INNER (after auth): optional credit enforcement
+- UsageMeteringMiddleware: after auth too, optional credit enforcement
   (402 when over the monthly allowance) and fire-and-forget usage recording
   for successful billable POSTs.
 """
 
-import hashlib
 import time
 from uuid import UUID
 
@@ -18,11 +17,12 @@ import structlog
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from src.api.client_address import client_address
 from src.config.settings import get_settings
 
 log = structlog.get_logger()
 
-_EXEMPT_PATHS = ("/api/health", "/ping", "/api/auth/login")
+_EXEMPT_PATHS = ("/api/health", "/ping")
 
 _redis = None
 
@@ -38,14 +38,11 @@ async def _get_redis():
 
 
 def _client_key(request) -> str:
-    api_key = request.headers.get("X-API-Key")
-    if api_key:
-        return "key:" + hashlib.sha256(api_key.encode()).hexdigest()[:16]
-    forwarded = request.headers.get("X-Forwarded-For", "")
-    ip = forwarded.split(",")[0].strip() if forwarded else (
-        request.client.host if request.client else "unknown"
-    )
-    return f"ip:{ip}"
+    """Whose limit this counts for. Only a key or a sign-in that was checked counts."""
+    for name in ("api_key_id", "user_id"):
+        if value := getattr(request.state, name, None):
+            return f"{name}:{value}"
+    return f"address:{client_address(request)}"
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):

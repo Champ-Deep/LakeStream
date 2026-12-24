@@ -60,7 +60,7 @@ see `DEPLOYMENT.md`.
   the `ADMIN_PASSWORD` you set (there is no built-in default; `scripts/local_reset.sh` generates one and prints it).
 - **Clerk:** in `docker-compose.local.yml`, set `AUTH_PROVIDER: "clerk"` and fill
   `CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`, `CLERK_JWKS_URL`, `CLERK_ISSUER`,
-  `CLERK_DOMAIN` from your Clerk **dev** instance. In the Clerk dashboard create
+  from your Clerk **dev** instance. In the Clerk dashboard create
   two users and set one user's **public metadata** to `{"role": "super_admin"}`.
   `/login` then renders Clerk's embedded sign-in; users are provisioned locally
   on first sign-in. To migrate existing password users by email in a one-time

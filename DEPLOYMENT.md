@@ -39,9 +39,7 @@
 3. **Test the features:**
    - Open http://localhost:8000
    - Should redirect to `/login` (auth protection working ✅)
-   - Click "Sign up" to create account
-   - Fill in: Organization Name, Full Name, Email, Password
-   - After signup, automatically logged in and redirected to dashboard
+   - Sign in as the first admin (`ADMIN_PASSWORD` must be set when migrations run)
    - Test Quick Scrape with a URL (e.g., https://blog.hubspot.com)
    - Select tier: `headless` (Playwright)
    - Click "Scrape"
@@ -49,17 +47,15 @@
 
 ### Test Cases
 
-**Test 1: Signup Flow**
-- Visit `/signup`
-- Create account with valid details
-- Should auto-login and redirect to dashboard
-- Check database: `SELECT * FROM users;` should show new user
-- Check database: `SELECT * FROM organizations;` should show new org
+**Test 1: New Account**
+- Sign in as an admin and open `/users`
+- Create an account with valid details
+- Check database: `SELECT * FROM users;` should show the new user
 
 **Test 2: Login Flow**
 - Logout (click logout button)
 - Visit `/login`
-- Enter email/password from signup
+- Enter the email and password of the new account
 - Should redirect to dashboard with user data
 
 **Test 3: False Success Fix**
@@ -96,7 +92,16 @@ Set these in Railway dashboard or via CLI:
 railway variables set JWT_SECRET=$(openssl rand -hex 32)
 railway variables set DATABASE_URL=<postgres_url_from_railway>
 railway variables set REDIS_URL=<redis_url_from_railway>
+railway variables set ADMIN_PASSWORD=<password_of_the_first_admin>
+railway variables set BASE_URL=https://<your-app>.railway.app
+railway variables set TRUSTED_PROXY_HOPS=1
 ```
+
+Set `TRUSTED_PROXY_HOPS` to the number of proxies in front of the app: 1 when the
+host's own edge is the only one, 2 with Cloudflare in front of that. At 0 behind a
+proxy, all visitors count as one address, so 30 wrong passwords from anybody stop
+sign-in for everybody for 15 minutes. Do not set it higher than the real number:
+the limits would then count an address that the visitor can make up.
 
 **Optional (Proxies):**
 ```bash
@@ -148,13 +153,13 @@ railway variables set LAKECURRENT_ENABLED=true
 6. **Verify deployment:**
    - Open your Railway domain: `https://<your-app>.railway.app`
    - Should redirect to `/login`
-   - Test signup/login flow
+   - Test signing in as the first admin
    - Test scraping with a real URL
 
 ### Service Configuration
 
 **Web Service (API):**
-- **Start Command**: `uvicorn src.server:app --host 0.0.0.0 --port $PORT`
+- **Start Command**: `uvicorn src.server:app --no-proxy-headers --host 0.0.0.0 --port $PORT`
 - **Health Check**: `/api/ping`
 - **Replicas**: 1 (scale up as needed)
 
@@ -172,9 +177,8 @@ railway variables set LAKECURRENT_ENABLED=true
    ```
 
 2. **Create Test Account:**
-   - Visit `https://<your-app>.railway.app/signup`
-   - Create organization + first user
-   - Should auto-login and show dashboard
+   - Sign in as the first admin and open `https://<your-app>.railway.app/users`
+   - Create an account and sign in with it
 
 3. **Test Scraping:**
    - Submit a scrape job via Quick Scrape
@@ -242,7 +246,7 @@ If deployment fails:
 ## Success Metrics
 
 After deployment, verify:
-- ✅ Signup flow creates org + user
+- ✅ An admin can create an account
 - ✅ Login flow authenticates and redirects to dashboard
 - ✅ Jobs with 0 data show FAILED (not COMPLETED)
 - ✅ Playwright scraping extracts content from JS-heavy sites

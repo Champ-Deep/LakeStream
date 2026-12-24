@@ -1,9 +1,13 @@
 """Tests for MCP tool functions (extract_youtube_transcript, extract_blog_content)."""
 
 import json
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+
+# A call on stdio, where there is no HTTP request.
+_CTX = SimpleNamespace(request_context=SimpleNamespace(request=None))
 
 
 class TestExtractYoutubeTranscript:
@@ -11,7 +15,8 @@ class TestExtractYoutubeTranscript:
     async def test_invalid_url_returns_error(self):
         from src.mcp_server import extract_youtube_transcript
 
-        result = json.loads(await extract_youtube_transcript(url="https://example.com/not-youtube"))
+        result = json.loads(
+            await extract_youtube_transcript(_CTX, url="https://example.com/not-youtube"))
         assert "error" in result
         assert "Invalid YouTube URL" in result["error"]
 
@@ -44,7 +49,7 @@ class TestExtractYoutubeTranscript:
             patch("src.services.youtube.fetch_transcript", return_value=mock_transcript),
         ):
             result = json.loads(
-                await extract_youtube_transcript(url="https://youtube.com/watch?v=abc12345678")
+                await extract_youtube_transcript(_CTX, url="https://youtube.com/watch?v=abc12345678")
             )
             assert result["transcript_text"] == "Hello world"
             assert result["metadata"]["title"] == "Test Video"
@@ -77,7 +82,7 @@ class TestExtractYoutubeTranscript:
         ):
             result = json.loads(
                 await extract_youtube_transcript(
-                    url="https://youtu.be/abc12345678",
+                    _CTX, url="https://youtu.be/abc12345678",
                     include_timestamps=False,
                 )
             )
@@ -103,7 +108,7 @@ class TestExtractYoutubeTranscript:
             ),
         ):
             result = json.loads(
-                await extract_youtube_transcript(url="https://youtube.com/watch?v=abc12345678")
+                await extract_youtube_transcript(_CTX, url="https://youtube.com/watch?v=abc12345678")
             )
             assert "error" in result
             assert "No transcript available" in result["error"]
@@ -132,7 +137,7 @@ class TestExtractYoutubeTranscript:
             patch("src.services.youtube.fetch_transcript", return_value=mock_transcript),
         ):
             result = json.loads(
-                await extract_youtube_transcript(url="https://youtube.com/watch?v=abc12345678")
+                await extract_youtube_transcript(_CTX, url="https://youtube.com/watch?v=abc12345678")
             )
             assert result["transcript_text"] == "Still works"
             assert result["metadata"]["title"] == ""  # fallback empty

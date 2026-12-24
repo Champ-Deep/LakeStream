@@ -115,6 +115,10 @@ async def read_and_count(url: str, seconds: float) -> dict[str, Any]:
     return page
 
 
+# Raise it when the same page would give another text, so that no old text is given out.
+READER_VERSION = 2
+
+
 async def fetch_page(url: str, max_chars: int, fresh: bool) -> dict[str, Any]:
     try:
         url = normalise_url(url)
@@ -123,7 +127,7 @@ async def fetch_page(url: str, max_chars: int, fresh: bool) -> dict[str, Any]:
         pass  # a dead name is an answer about the page, not a mistake in the request
     except UnsafeURLError as e:
         # Which address a private name points to is not the caller's business.
-        raise ApiError("invalid_request", "url: this address is not on the public web",
+        raise ApiError("invalid_request", f"This address is not on the public web: {url[:200]}",
                        "url") from e
     except ValueError as e:
         raise ApiError("invalid_request", "url: this is not a valid address", "url") from e
@@ -134,7 +138,7 @@ async def fetch_page(url: str, max_chars: int, fresh: bool) -> dict[str, Any]:
         return page
 
     page, fetched_at, from_cache = await cached(
-        "page", url, read, lambda p: p["problem"] is None, fresh)
+        "page", f"{READER_VERSION}\n{url}", read, lambda p: p["problem"] is None, fresh)
     text = page["text"]
     return {
         "url": url,

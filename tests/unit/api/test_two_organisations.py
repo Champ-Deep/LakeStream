@@ -1,19 +1,14 @@
 """Two organisations on one real database: neither sees, changes or uses what is the other's."""
 
-import asyncio
 import hashlib
 import json
+from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-import asyncpg
 import httpx
 import pytest
 
-from src.config.settings import get_settings
-from src.db import pool as db_pool
-from src.db.migrate import run_migrations
 from src.db.queries import domains as domain_queries
 from src.db.queries.jobs import create_job, get_job, update_job_status
 from src.db.queries.scraped_data import batch_insert_scraped_data
@@ -22,30 +17,6 @@ from src.services.auth import create_access_token
 
 SEARCH = {"query": "crm vendors", "data_types": ["article"]}
 PAGE = "https://shared.example/pricing"
-
-
-@pytest.fixture(scope="module")
-def database(postgres):
-    """A database with the app's own migrations, shared by the tests of this file."""
-    name = f"ls_{uuid4().hex}"
-    url = urlsplit(postgres)._replace(path=f"/{name}").geturl()
-
-    async def on_server(command: str) -> None:
-        server = await asyncpg.connect(postgres)
-        await server.execute(command)
-        await server.close()
-
-    async def first_start() -> None:
-        # The server and the worker start together, and both set up the empty database.
-        await asyncio.gather(run_migrations(), run_migrations())
-
-    with pytest.MonkeyPatch.context() as env:
-        env.setenv("DATABASE_URL", url)
-        env.delenv("ADMIN_PASSWORD", raising=False)
-        asyncio.run(on_server(f"CREATE DATABASE {name}"))
-        asyncio.run(first_start())
-        yield url
-    asyncio.run(on_server(f"DROP DATABASE {name} WITH (FORCE)"))
 
 
 class Queue:
@@ -98,14 +69,6 @@ class _Awaitable:
 
     def __getattr__(self, name):
         return getattr(self._queue, name)
-
-
-@pytest.fixture
-async def pool(database, monkeypatch):
-    monkeypatch.setattr(get_settings(), "database_url", database)
-    monkeypatch.setattr(db_pool, "_pool", None)
-    yield await db_pool.get_pool()
-    await db_pool.close_pool()
 
 
 class Member:
@@ -457,6 +420,65 @@ async def test_mcp_tools_work_on_the_key_owners_jobs(pool, queue, ann, ben):
     await domain_queries.upsert_domain_metadata(pool, "mcp.example")
     assert "mcp.example" in await mcp.list_scraped_domains(as_ann)
     assert json.loads(await mcp.list_scraped_domains(as_ben))["domains"] == []
+
+
+async def test_a_transcript_uses_the_callers_own_proxy(pool, ann, ben, monkeypatch):
+    from src import mcp_server as mcp
+
+    used = []
+
+    async def metadata(_video, proxy_url=None):
+        return {}
+
+    def transcript(_video, languages=None, proxy_url=None):
+        used.append(proxy_url)
+        return {"transcript_text": "", "language": "", "language_code": "", "is_generated": False,
+                "duration_seconds": 0, "segment_count": 0, "segments": []}
+
+    monkeypatch.setattr("src.services.youtube.fetch_video_metadata", metadata)
+    monkeypatch.setattr("src.services.youtube.fetch_transcript", transcript)
+    await pool.execute("UPDATE organizations SET proxy_url = 'http://default.example' "
+                       "WHERE slug = 'default'")
+    await pool.execute(
+        "UPDATE organizations SET proxy_url = 'http://ann.example' WHERE id = $1", ann.org_id)
+    for call in (await _signed_in(ann), await _signed_in(ben), _call(None),
+                 _call(SimpleNamespace(scope={}, headers={}))):
+        await mcp.extract_youtube_transcript(call, "https://youtu.be/abc12345678")
+    assert used == ["http://ann.example", None, "http://default.example", None]
+
+
+async def test_old_schedules_get_their_person(pool, ann):
+    """Migration 038: the last to scrape the site, or the only person there is."""
+    colleague = await _member(pool, ann.org_id)
+    alone = await _member(pool)
+    gone = await _member(pool, alone.org_id)
+    await pool.execute("UPDATE users SET is_active = FALSE WHERE id = $1", gone.user_id)
+    await ann.job("scraped.example")
+    await colleague.job("scraped.example")
+    await gone.job("alone.example")
+    for org, domain in ((ann.org_id, "scraped.example"), (ann.org_id, "unclear.example"),
+                        (alone.org_id, "alone.example")):
+        await pool.execute(
+            "INSERT INTO tracked_domains (org_id, domain) VALUES ($1, $2)", org, domain)
+    for org in (ann.org_id, alone.org_id):
+        await pool.execute(
+            "INSERT INTO tracked_searches (id, org_id, query, data_types) "
+            "VALUES ($1, $2, 'crm', '{article}')",
+            uuid4(), org)
+
+    sql = (Path(__file__).parents[3]
+           / "src/db/migrations/038_owners_of_old_schedules.sql").read_text()
+    await pool.execute(sql)
+
+    owners = dict(await pool.fetch(
+        "SELECT domain, user_id FROM tracked_domains WHERE domain = ANY($1)",
+        ["scraped.example", "unclear.example", "alone.example"]))
+    assert owners == {"scraped.example": colleague.user_id, "unclear.example": None,
+                      "alone.example": alone.user_id}
+    searches = dict(await pool.fetch(
+        "SELECT org_id, user_id FROM tracked_searches WHERE org_id = ANY($1)",
+        [ann.org_id, alone.org_id]))
+    assert searches == {ann.org_id: None, alone.org_id: alone.user_id}
 
 
 async def test_mcp_without_a_key_refuses_jobs_and_stdio_is_the_operator(pool, queue, ann):

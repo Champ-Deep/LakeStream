@@ -51,7 +51,10 @@ def verify_password(password: str, password_hash: str) -> bool:
         >>> verify_password("WrongPassword", hashed)
         False
     """
-    return bcrypt.checkpw(password.encode(), password_hash.encode())
+    try:
+        return bcrypt.checkpw(password.encode(), password_hash.encode())
+    except ValueError:  # no usable hash is stored, or the password is over bcrypt's limit
+        return False
 
 
 def create_access_token(user_id: UUID, org_id: UUID, role: str, is_admin: bool = False) -> str:

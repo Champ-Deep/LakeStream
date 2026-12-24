@@ -75,7 +75,6 @@ class Settings(BaseSettings):
     clerk_publishable_key: str = ""
     clerk_jwks_url: str = ""  # e.g. https://<subdomain>.clerk.accounts.dev/.well-known/jwks.json
     clerk_issuer: str = ""  # e.g. https://<subdomain>.clerk.accounts.dev
-    clerk_domain: str = ""  # e.g. <subdomain>.clerk.accounts.dev (for CORS)
     # Link a new Clerk identity to an existing local user with the same email.
     # OFF by default: only enable for a one-time migration of existing users,
     # and only if Clerk email verification is enforced (else it risks takeover).
@@ -112,8 +111,8 @@ class Settings(BaseSettings):
     data_layer_treg_url: str = "https://treg.to"
     # The language model that plans datasets and reads pages with no clear structure: any
     # OpenAI-style server of our own, such as http://model:8080/v1. Its calls are not under
-    # the spend caps, so never put one here that bills for each call. Empty = datasets work
-    # on pages whose own names fit the columns, and other pages say needs_model.
+    # the spend caps, so never put one here that bills for each call. Datasets need it: without
+    # it nothing is planned, and only pages whose own names fit the columns give rows.
     data_layer_model_url: str = ""
     data_layer_model: str = ""
     data_layer_model_key: str = ""
@@ -200,6 +199,11 @@ class Settings(BaseSettings):
     enable_enrichment: bool = True
     # Inbound API protection (public exposure)
     rate_limit_enabled: bool = True
+    # How many of our own proxies stand in front of the app, each adding the address
+    # it saw to X-Forwarded-For. 0: none, and the header is ignored.
+    trusted_proxy_hops: int = 0
+    # Other sites whose pages may call the API with a key or token, comma-separated.
+    cors_origins: str = ""
     rate_limit_per_minute: int = 60
     # Usage metering records always; enforcement (402 past the allowance) is opt-in
     enable_credit_enforcement: bool = False
@@ -216,6 +220,11 @@ class Settings(BaseSettings):
         if self.database_url.startswith("postgres://"):
             self.database_url = self.database_url.replace("postgres://", "postgresql://", 1)
         return self
+
+    @property
+    def secure_cookies(self) -> bool:
+        """Send cookies over HTTPS only, wherever the app itself is on HTTPS."""
+        return self.base_url.startswith("https://")
 
     @model_validator(mode="after")
     def compute_base_url(self) -> "Settings":

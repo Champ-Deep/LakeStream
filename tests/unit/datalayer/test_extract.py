@@ -309,6 +309,109 @@ async def test_one_page_about_one_thing(brain):
     assert rows[0]["Founder"].quote == "Acme was started by Jo Doe." and found_in == "facts"
 
 
+async def test_a_list_wins_over_one_row_for_each_page(brain):
+    """The task says one thing for each page, and the page lists many."""
+    keys = LIST.groups[0].keys
+    asked = job("Name", "Price", one=True)
+    first = {"rows": [{"Name": "Alpha the fi...", "Price": "$19"}]}
+    text = "Alpha the fi...\n$19\nBravo the se...\n$29"
+    brain.answers = [first, {"part": 0, "columns": {
+        "Name": keys.index("h3 > a"), "Price": keys.index("b.price")}}]
+    rows, found_in = await rows_of(asked, "s", LIST, text)
+    assert [r["Name"].value for r in rows] == NAMES and found_in == "list"
+    # Its next page is a list too, and needs no question.
+    count = len(brain.asked)
+    assert len((await rows_of(asked, "s", LIST, text, continued=True))[0]) == 3
+    assert len(brain.asked) == count
+
+
+async def test_a_page_about_one_thing_keeps_one_row_beside_other_things(brain):
+    asked = job("Name", "Price", one=True)
+    for head, row in (
+            # The page is about the first of the list, and says so itself.
+            ("<h1>Alpha the first plan</h1>", {"Name": "Alpha the first plan", "Price": "$19"}),
+            # The name is not in the list.
+            ("<h1>Buy now</h1>", {"Name": "Delta plan", "Price": "$99"})):
+        page = read(f"{head}<ul>{cards(NAMES)}</ul>", URL)
+        brain.answers = [{"part": -1, "columns": {}}, {"rows": [row]}]
+        rows, _ = await rows_of(asked, "s", page, f"{row['Name']} {row['Price']}")
+        assert values(rows) == [row]
+
+
+async def test_a_list_that_says_less_does_not_replace_the_one_row(brain):
+    page = read("<h1>Buy now</h1><ul>" + "".join(
+        f"<li>{n}</li>" for n in NAMES) + "</ul>", URL)
+    brain.answers = [
+        {"part": -1, "columns": {}}, {"rows": [{"Name": NAMES[0], "City": "Pune"}]},
+        {"part": 0, "columns": {"Name": 0, "City": -1}}]
+    rows, _ = await rows_of(
+        job("Name", "City", one=True), "s", page, f"{NAMES[0]} is in Pune")
+    assert values(rows) == [{"Name": NAMES[0], "City": "Pune"}]
+
+
+async def test_a_shortened_name_from_the_text_is_made_whole(brain):
+    brain.answers = [{}, {"rows": [{"Name": "Bravo the se..."}]}]
+    rows, _ = await rows_of(job("Name"), "s", LIST, "Bravo the se...")
+    assert values(rows) == [{"Name": NAMES[1]}]
+
+
+JOBS = [("Backend Developer", "Birch Ltd", "Delhi"), ("Data Analyst", "Acme Robotics", "Pune"),
+        ("Site Manager", "Cedar Ltd", "Chennai"), ("Test Engineer", "Dune Ltd", "Kochi")]
+
+
+@pytest.mark.parametrize("heading", ["Senior Platform Engineer", "Open position"])
+async def test_a_job_is_not_replaced_by_the_similar_ones_below_it(brain, heading):
+    page = read(f"<h1>{heading}</h1><ul>" + "".join(
+        f'<li><h3>{role}</h3><b class="firm">{firm}</b><i class="city">{city}</i></li>'
+        for role, firm, city in JOBS) + "</ul>", URL)
+    keys = page.groups[0].keys
+    own = {"Company": "Acme Robotics", "Role": "Senior Platform Engineer", "City": "Mumbai"}
+    brain.answers = [{"part": -1, "columns": {}}, {"rows": [own]}, {"part": 0, "columns": {
+        "Company": keys.index("b.firm"), "Role": keys.index("h3"),
+        "City": keys.index("i.city")}}]
+    rows, _ = await rows_of(job(*own, one=True), "s", page, " ".join(own.values()))
+    assert values(rows) == [own]
+
+
+async def test_a_price_page_named_after_the_company_is_still_a_list(brain):
+    page = read("<h1>Acme</h1><ul>" + "".join(
+        f'<li><h3>{plan} plan</h3><b class="price">${price}</b><i class="by">Acme</i></li>'
+        for plan, price in (("Basic", 5), ("Team", 9), ("Large", 20))) + "</ul>", URL)
+    keys = page.groups[0].keys
+    brain.answers = [
+        {"part": -1, "columns": {}},
+        {"rows": [{"Plan": "Basic plan", "Price": "$5", "Company": "Acme"}]},
+        {"part": 0, "columns": {"Plan": keys.index("h3"), "Price": keys.index("b.price"),
+                                "Company": keys.index("i.by")}}]
+    rows, _ = await rows_of(job("Plan", "Price", "Company", one=True), "s", page,
+                            "Acme Basic plan $5")
+    assert [r["Plan"].value for r in rows] == ["Basic plan", "Team plan", "Large plan"]
+
+
+async def test_names_that_start_alike_are_told_apart_or_left_short(brain):
+    short = "Senior Software Engi..."
+    page = read("<ul>" + "".join(
+        f'<li><a href="/{n}" title="Senior Software Engineer, {team}">{short}</a>'
+        f'<b class="pay">{n}00</b></li>'
+        for n, team in enumerate(("Payments", "Search", "Mobile"), 1)) + "</ul>", URL)
+    given = [{"Role": short, "Pay": "200"}, {"Role": short, "Pay": "900"}, {"Role": short}]
+    brain.answers = [{}, {"rows": given}]
+    rows, _ = await rows_of(job("Role", "Pay"), "s", page, f"{short} 200 {short} 900 {short}")
+    assert [r["Role"].value for r in rows] == ["Senior Software Engineer, Search", short, short]
+
+
+async def test_a_sentence_is_not_the_whole_of_a_shortened_name(brain):
+    page = read("<ul>" + "".join(
+        f"<li><h3>{n} Cloud...</h3><p>{n} Cloud is the best tool for teams</p></li>"
+        for n in ("Acme", "Birch", "Cedar")) + "</ul>", URL)
+    brain.answers = [{}, {"rows": [{"Name": "Acme Cloud..."}]}]
+    rows, _ = await rows_of(job("Name"), "s", page, "Acme Cloud...")
+    assert values(rows) == [{"Name": "Acme Cloud..."}]
+    brain.answers = [{"part": 0, "columns": {"Name": page.groups[0].keys.index("h3")}}]
+    rows, _ = await rows_of(job("Name"), "s", page, "")
+    assert values(rows)[1] == {"Name": "Birch Cloud..."}
+
+
 async def test_a_long_answer_is_asked_in_halves(brain):
     text = "".join(f"Name{i} works here and does many things every day\n" for i in range(100))
     brain.answers = [model.TooLongError(), {"rows": [{"Name": "Name1"}]},

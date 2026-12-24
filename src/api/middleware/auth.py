@@ -15,16 +15,19 @@ via a PostgreSQL session variable.
 
 import asyncio
 import hashlib
+from uuid import UUID
 
 import jwt
 import structlog
-from fastapi import Depends, HTTPException, Request, status
+from fastapi import HTTPException, Request, status
 from fastapi.responses import RedirectResponse
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import HTTPBearer
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from src.config.settings import get_settings
 from src.db.pool import get_pool
+from src.db.queries.users import get_user_by_id
+from src.models.auth import User
 from src.services.auth import decode_access_token
 
 security = HTTPBearer()
@@ -33,6 +36,25 @@ log = structlog.get_logger()
 # Web routes that don't require authentication
 PUBLIC_PATHS = {"/login", "/ping"}
 PUBLIC_PREFIXES = ("/api/", "/static/")
+
+
+def _context(user: User) -> dict:
+    return {
+        "user_id": str(user.id),
+        "org_id": str(user.org_id),
+        "role": user.role,
+        "is_admin": user.is_admin,
+    }
+
+
+async def active_user(user_id: str) -> dict | None:
+    """Who this is now, or None when they are disabled or gone.
+
+    A token or a session says who signed in. Whether they may still, and as what,
+    is read from the database for each request, so a change counts at once.
+    """
+    user = await get_user_by_id(await get_pool(), UUID(str(user_id)))
+    return _context(user) if user and user.is_active else None
 
 
 async def resolve_token_context(token: str) -> dict | None:
@@ -60,12 +82,8 @@ async def resolve_token_context(token: str) -> dict | None:
                 clerk_org_role=ctx.get("clerk_org_role", ""),
                 meta_org_id=ctx.get("meta_org_id", ""),
             )
-            return {
-                "user_id": str(user.id),
-                "org_id": str(user.org_id),
-                "role": user.role,
-                "is_admin": user.is_admin,
-            }
+            # A disabled user is refused here, not tried again as a legacy token.
+            return _context(user) if user.is_active else None
         except Exception as e:
             log.debug("clerk_verify_failed", error=str(e))
             if not settings.enable_legacy_jwt:
@@ -73,14 +91,8 @@ async def resolve_token_context(token: str) -> dict | None:
 
     # Legacy HS256 path
     try:
-        payload = decode_access_token(token)
-        return {
-            "user_id": payload["user_id"],
-            "org_id": payload["org_id"],
-            "role": payload.get("role", "member"),
-            "is_admin": payload.get("is_admin", False),
-        }
-    except (jwt.ExpiredSignatureError, jwt.InvalidTokenError, KeyError):
+        return await active_user(decode_access_token(token)["user_id"])
+    except (jwt.InvalidTokenError, KeyError, ValueError):
         return None
     except Exception as e:
         log.warning("legacy_token_error", error=str(e))
@@ -199,6 +211,11 @@ def authorize_resource(
         raise HTTPException(status_code=404, detail="Not found")
 
 
+def _set_state(request: Request, ctx: dict) -> None:
+    for name in ("user_id", "org_id", "role", "is_admin"):
+        setattr(request.state, name, ctx[name])
+
+
 class TenantContextMiddleware(BaseHTTPMiddleware):
     """Middleware to set request.state from JWT or session.
 
@@ -228,6 +245,7 @@ class TenantContextMiddleware(BaseHTTPMiddleware):
                     request.state.org_id = str(key_record["org_id"])
                     request.state.role = "member"
                     request.state.is_admin = False
+                    request.state.api_key_id = str(key_record["id"])
                     authenticated = True
                     asyncio.create_task(touch_api_key(pool, key_record["id"]))
             except Exception as exc:
@@ -247,40 +265,33 @@ class TenantContextMiddleware(BaseHTTPMiddleware):
         if not authenticated and token:
             ctx = await resolve_token_context(token)
             if ctx:
-                request.state.user_id = ctx["user_id"]
-                request.state.org_id = ctx["org_id"]
-                request.state.role = ctx["role"]
-                request.state.is_admin = ctx["is_admin"]
+                _set_state(request, ctx)
                 authenticated = True
-            else:
-                # Invalid/expired token — clear the bad cookie and redirect (web routes only)
-                is_web = not any(path.startswith(p) for p in PUBLIC_PREFIXES)
-                has_auth_cookie = "access_token" in request.cookies or "__session" in request.cookies
-                if is_web and has_auth_cookie:
-                    response = RedirectResponse(url="/login", status_code=302)
-                    response.delete_cookie("access_token", path="/")
-                    return response
-        else:
-            # Fall back to session-based auth (web UI + server-side login)
-            try:
-                session = request.session
-                if session and session.get("user_id"):
-                    request.state.user_id = session["user_id"]
-                    request.state.org_id = session.get("org_id")
-                    request.state.role = session.get("role")
-                    request.state.is_admin = session.get("is_admin", False)
-                    authenticated = True
-            except (AssertionError, AttributeError):
-                pass
 
-        # Redirect authenticated users away from login/signup to dashboard
-        if authenticated and path in {"/login", "/signup"}:
+        # 3. The web UI's own session. A session of a disabled user is ended.
+        session = request.scope.get("session")
+        if not authenticated and session and session.get("user_id"):
+            try:
+                ctx = await active_user(session["user_id"])
+                if ctx:
+                    _set_state(request, ctx)
+                    authenticated = True
+                else:
+                    session.clear()
+            except Exception as exc:
+                log.warning("session_auth_error", error=str(exc))
+
+        # Redirect authenticated users away from login to dashboard
+        if authenticated and path == "/login":
             return RedirectResponse(url="/", status_code=302)
 
         # Protect web routes — redirect unauthenticated users to /login
         is_public = path in PUBLIC_PATHS or any(path.startswith(p) for p in PUBLIC_PREFIXES)
         if not is_public and not authenticated:
-            return RedirectResponse(url="/login", status_code=302)
+            response = RedirectResponse(url="/login", status_code=302)
+            if "access_token" in request.cookies:
+                response.delete_cookie("access_token", path="/")
+            return response
 
         response = await call_next(request)
         return response

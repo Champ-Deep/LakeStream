@@ -14,7 +14,7 @@ Protected endpoints require a JWT bearer token:
 Authorization: Bearer <token>
 ```
 
-Tokens are obtained via signup or login. The web UI stores the token in an `access_token` cookie. The JWT payload contains `user_id`, `org_id`, and `role`.
+Tokens are obtained via login and last 24 hours. The web UI keeps the token in an `access_token` cookie that page scripts cannot read. A token says who signed in; the organization, role and whether the account is active are read from the database on every request.
 
 ---
 
@@ -44,9 +44,9 @@ Liveness probe (no external calls). Note: this is at root, not under `/api`.
 
 ## Auth
 
-### `POST /auth/signup`
+### `POST /auth/login`
 
-Create a new organization and user.
+Authenticate with email and password.
 
 **Auth**: None
 
@@ -54,9 +54,7 @@ Create a new organization and user.
 ```json
 {
   "email": "john@acme.com",
-  "password": "SecurePass123!",
-  "full_name": "John Doe",
-  "org_name": "Acme Corp"
+  "password": "SecurePass123!"
 }
 ```
 
@@ -77,25 +75,7 @@ Create a new organization and user.
 }
 ```
 
-**Errors**: `400` email already exists.
-
-### `POST /auth/login`
-
-Authenticate with email and password.
-
-**Auth**: None
-
-**Request**:
-```json
-{
-  "email": "john@acme.com",
-  "password": "SecurePass123!"
-}
-```
-
-**Response** `200`: Same as signup.
-
-**Errors**: `401` invalid credentials, `403` account disabled.
+**Errors**: `401` invalid credentials, `403` account disabled, `429` too many wrong passwords (wait 15 minutes).
 
 ### `GET /auth/me`
 

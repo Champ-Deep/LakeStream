@@ -6,6 +6,7 @@ import asyncio
 from uuid import uuid4
 
 import pytest
+from structlog.testing import capture_logs
 
 from src.datalayer import dataset_runner, datasets, extract, keys, model, service
 from src.models.scraping import ScrapingTier
@@ -264,9 +265,19 @@ async def test_a_wrong_request_names_the_field(web, make, wrong, field):
     refused(await make(**wrong), 400, "invalid_request", field)
 
 
+async def test_a_refused_address_is_named(web, make):
+    said = (await make(urls=["https://a.example/", "http://inside.example/x"])).json()["error"]
+    assert said == "This address is not on the public web: http://inside.example/x"
+
+
 async def test_a_plan_is_tidied_and_stores_nothing(monkeypatch, pool, client):
     url = "/api/v1/dataset-plans"
-    refused(await client.post(url, json={"task": "CRM prices"}), 503, "unavailable")
+    with capture_logs() as logs:
+        no = await client.post(url, json={"task": "CRM prices"})
+    refused(no, 503, "unavailable")
+    # The customer is told what it means, and the admin why.
+    assert no.json()["error"] == "Collecting is not available right now"
+    assert "data_layer_has_no_model" in [entry["event"] for entry in logs]
     answer = {"name": "CRM", "columns": [{"name": " Plan ", "description": "x"},
                                          {"name": "plan", "description": ""}],
               "searches": ["crm prices", "crm  prices", ""], "one_row_per_page": False}

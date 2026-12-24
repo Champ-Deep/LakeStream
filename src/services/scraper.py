@@ -1,3 +1,4 @@
+import asyncio
 import re
 from typing import Any
 
@@ -6,7 +7,7 @@ from selectolax.parser import HTMLParser
 
 from src.models.scraping import FetchOptions, ScrapingTier
 from src.scraping.fetcher.factory import create_fetcher
-from src.scraping.parser.markdown import markdown_of
+from src.scraping.parser.markdown import find_main_html, markdown_of
 from src.services.escalation import EscalationService, fetch_through_tier_chain
 
 log = structlog.get_logger()
@@ -63,12 +64,13 @@ class ScraperService:
         parser = HTMLParser(result.html)
         metadata = self._extract_metadata(parser, url)
 
-        content_node = parser.body
         if only_main_content:
-            content_node = self._find_main_content(parser)
+            content = await asyncio.to_thread(find_main_html, result.html)
+        else:
+            content = parser.body.html if parser.body else ""
 
         # 5. Convert to Markdown
-        markdown = await markdown_of(content_node.html) if content_node else ""
+        markdown = await markdown_of(content) if content else ""
 
         out = {
             "markdown": markdown,
@@ -84,34 +86,6 @@ class ScraperService:
         if result.facts:  # visual tier: cited facts travel with the markdown
             out["facts"] = result.facts
         return out
-
-    def _find_main_content(self, parser: HTMLParser) -> Any:
-        """Find the main content area, stripping noise."""
-        selectors = [
-            "main",
-            "article",
-            "[role='main']",
-            "#content",
-            ".content",
-            ".post-content",
-            ".entry-content",
-            ".main-content",
-            "#main-content",
-        ]
-
-        for selector in selectors:
-            node = parser.css_first(selector)
-            if node:
-                for noise in node.css("nav, footer, header, aside, .sidebar, .ads, script, style"):
-                    noise.decompose()
-                return node
-
-        # Fallback: remove global noise and return body
-        body = parser.body
-        if body:
-            for noise in body.css("nav, footer, header, aside, .sidebar, .ads, script, style"):
-                noise.decompose()
-        return body
 
     def _extract_metadata(self, parser: HTMLParser, url: str) -> dict[str, Any]:
         """Extract OG, Schema, and meta tags."""

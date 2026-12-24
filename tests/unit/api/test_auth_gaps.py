@@ -5,7 +5,7 @@
    on cross-tenant access.
 2. GET|PATCH /api/settings/ used to silently fall back to the default org when
    unauthenticated (PATCH writes openrouter_api_key). It now 401s.
-3. The web /signup routes are closed under auth_provider=clerk.
+3. The password login is closed under auth_provider=clerk.
 """
 
 from datetime import UTC, datetime
@@ -160,37 +160,13 @@ class TestSettingsAuth:
         assert pool.fetchrow.call_args.args[-1] == ORG_A
 
 
-class TestSignupClosedUnderClerk:
+class TestPasswordLoginClosedUnderClerk:
     def _clerk_settings(self):
         return SimpleNamespace(
             auth_provider="clerk",
             clerk_publishable_key="pk_test_x",
             access_token_expire_hours=24,
         )
-
-    def test_get_signup_redirects_to_login(self):
-        from src.api.routes.web.auth import router
-
-        app = FastAPI()
-        app.include_router(router)
-        with patch("src.config.settings.get_settings", return_value=self._clerk_settings()):
-            client = TestClient(app)
-            r = client.get("/signup", follow_redirects=False)
-        assert r.status_code == 302
-        assert r.headers["location"] == "/login"
-
-    def test_post_signup_returns_410(self):
-        from src.api.routes.web.auth import router
-
-        app = FastAPI()
-        app.include_router(router)
-        with patch("src.config.settings.get_settings", return_value=self._clerk_settings()):
-            client = TestClient(app)
-            r = client.post(
-                "/signup",
-                data={"email": "x@y.co", "password": "hunter2!", "full_name": "X", "org_name": "Y"},
-            )
-        assert r.status_code == 410
 
     def test_post_login_returns_410(self):
         from src.api.routes.web.auth import router
