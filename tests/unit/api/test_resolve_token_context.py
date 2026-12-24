@@ -28,23 +28,38 @@ def _settings(**overrides) -> SimpleNamespace:
 
 def _local_user():
     return SimpleNamespace(
-        id=uuid4(), org_id=uuid4(), role="member", is_admin=False
+        id=uuid4(), org_id=uuid4(), role="member", is_admin=False, is_active=True
     )
+
+
+@pytest.fixture
+def stored(monkeypatch):
+    """The user that the database gives back for a legacy token."""
+    user = _local_user()
+    monkeypatch.setattr(auth_middleware, "get_pool", AsyncMock())
+    monkeypatch.setattr(auth_middleware, "get_user_by_id", AsyncMock(return_value=user))
+    return user
 
 
 class TestLegacyPath:
     @pytest.mark.asyncio
-    async def test_valid_legacy_token_resolves(self):
-        user_id, org_id = uuid4(), uuid4()
-        token = create_access_token(user_id, org_id, "member")
+    async def test_a_legacy_token_gives_what_the_database_says_now(self, stored):
+        token = create_access_token(stored.id, uuid4(), "org_owner", is_admin=True)
         with patch.object(auth_middleware, "get_settings", return_value=_settings()):
             ctx = await resolve_token_context(token)
         assert ctx == {
-            "user_id": str(user_id),
-            "org_id": str(org_id),
+            "user_id": str(stored.id),
+            "org_id": str(stored.org_id),
             "role": "member",
             "is_admin": False,
         }
+
+    @pytest.mark.asyncio
+    async def test_a_disabled_user_is_refused(self, stored):
+        stored.is_active = False
+        token = create_access_token(stored.id, stored.org_id, "member")
+        with patch.object(auth_middleware, "get_settings", return_value=_settings()):
+            assert await resolve_token_context(token) is None
 
     @pytest.mark.asyncio
     async def test_garbage_token_returns_none(self):
@@ -90,6 +105,23 @@ class TestClerkPath:
         }
 
     @pytest.mark.asyncio
+    async def test_a_disabled_clerk_user_is_refused(self):
+        user = _local_user()
+        user.is_active = False
+        with (
+            patch.object(
+                auth_middleware, "get_settings", return_value=_settings(auth_provider="clerk")),
+            patch("src.services.clerk.verify_clerk_token", return_value={}),
+            patch("src.services.clerk.claims_to_context", return_value={
+                "clerk_user_id": "user_1", "email": "a@b.co", "role": "member",
+                "is_admin": False}),
+            patch("src.db.queries.users.get_or_create_by_clerk_id",
+                  new_callable=AsyncMock, return_value=user),
+            patch.object(auth_middleware, "get_pool", new_callable=AsyncMock),
+        ):
+            assert await resolve_token_context("clerk-token") is None
+
+    @pytest.mark.asyncio
     async def test_bad_clerk_token_without_legacy_fallback_returns_none(self):
         with (
             patch.object(
@@ -101,9 +133,8 @@ class TestClerkPath:
             assert await resolve_token_context("bad-token") is None
 
     @pytest.mark.asyncio
-    async def test_bad_clerk_token_falls_back_to_legacy_when_enabled(self):
-        user_id, org_id = uuid4(), uuid4()
-        legacy_token = create_access_token(user_id, org_id, "member")
+    async def test_bad_clerk_token_falls_back_to_legacy_when_enabled(self, stored):
+        legacy_token = create_access_token(stored.id, stored.org_id, "member")
         with (
             patch.object(
                 auth_middleware, "get_settings",
@@ -116,7 +147,7 @@ class TestClerkPath:
         ):
             ctx = await resolve_token_context(legacy_token)
         assert ctx is not None
-        assert ctx["user_id"] == str(user_id)
+        assert ctx["user_id"] == str(stored.id)
 
     @pytest.mark.asyncio
     async def test_legacy_token_rejected_after_cutoff(self):

@@ -163,7 +163,7 @@ ADMIN_EMAIL=admin@lakeb2b.internal
 ADMIN_PASSWORD=
 ```
 
-`ADMIN_PASSWORD` is read from the environment (or `.env`) when migrations run. Leave it unset and the seeded admin stays unable to log in. Set it and startup stores a bcrypt hash of that value. Signup for a new organization uses its own account.
+`ADMIN_PASSWORD` is read from the environment (or `.env`) when migrations run. Leave it unset and the seeded admin stays unable to log in. Set it and startup stores a bcrypt hash of that value. Admins create all other accounts.
 
 ---
 

@@ -57,7 +57,6 @@ services:
       # CLERK_SECRET_KEY: "sk_test_..."
       # CLERK_JWKS_URL: "https://<subdomain>.clerk.accounts.dev/.well-known/jwks.json"
       # CLERK_ISSUER: "https://<subdomain>.clerk.accounts.dev"
-      # CLERK_DOMAIN: "<subdomain>.clerk.accounts.dev"
       # Experimental Go fetcher sidecars (Python fetchers stay default)
       ENABLE_GO_FETCHERS: "true"
       GO_HTTP_FETCHER_URL: "http://go-http-fetcher:8080"

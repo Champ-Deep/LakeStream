@@ -41,7 +41,6 @@ CLERK_SECRET_KEY=sk_...
 CLERK_PUBLISHABLE_KEY=pk_...
 CLERK_JWKS_URL=https://<subdomain>.clerk.accounts.dev/.well-known/jwks.json
 CLERK_ISSUER=https://<subdomain>.clerk.accounts.dev
-CLERK_DOMAIN=<subdomain>.clerk.accounts.dev
 CLERK_WEBHOOK_SIGNING_SECRET=whsec_...   # from step 3
 CLERK_LINK_BY_EMAIL=false         # leave false; the import script links deliberately
 ```
