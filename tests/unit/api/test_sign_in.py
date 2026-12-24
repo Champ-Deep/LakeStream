@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+from pathlib import Path
 from uuid import uuid4
 
 import httpx
@@ -112,6 +113,26 @@ async def test_headers_do_not_give_new_guesses(user):
             headers={"X-Forwarded-For": f"198.51.100.{n}", "X-API-Key": f"ls_{n}"},
         )).status_code for n in range(6)]
     assert answers == [401] * 5 + [429]
+
+
+@pytest.mark.parametrize("email", ["a\0b@example.com", "\0"])
+async def test_an_email_with_a_null_byte_is_a_wrong_login(pool, email):
+    async with _browser("203.0.113.14") as client:
+        assert (await _login(client, email)).status_code == 401
+        answer = await client.post(
+            "/api/auth/login", json={"email": email, "password": PASSWORD})
+        assert answer.status_code == 422
+
+
+def test_every_start_command_leaves_the_proxy_header_to_the_app():
+    root = Path(__file__).parents[3]
+    commands = [
+        (name, line) for name in
+        ("Procfile", "Makefile", "start.sh", "entrypoint.sh", "docker-compose.yml",
+         "DEPLOYMENT.md", "docs/DEPLOYMENT_GUIDE.md")
+        for line in (root / name).read_text().splitlines() if "uvicorn src.server:app" in line]
+    assert {name for name, _ in commands} >= {"Procfile", "start.sh", "entrypoint.sh"}
+    assert [c for c in commands if "--no-proxy-headers" not in c[1]] == []
 
 
 async def test_guesses_sent_together_are_all_counted(user):

@@ -18,5 +18,5 @@ if [ "$SERVICE_MODE" = "worker" ]; then
     exec python -m arq src.queue.worker.WorkerSettings
 else
     echo "=== Starting API server on port ${PORT:-8080} ==="
-    exec uvicorn src.server:app --host 0.0.0.0 --port "${PORT:-8080}"
+    exec uvicorn src.server:app --no-proxy-headers --host 0.0.0.0 --port "${PORT:-8080}"
 fi

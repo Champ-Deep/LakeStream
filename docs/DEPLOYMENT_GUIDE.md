@@ -19,6 +19,8 @@ on Railway. Connect the repo and set env vars:
 JWT_SECRET=<your-generated-secret>
 DATABASE_URL=<your-postgres-url>
 REDIS_URL=<your-redis-url>
+BASE_URL=https://<your-domain>
+TRUSTED_PROXY_HOPS=1
 
 # Optional (proxy services)
 BRIGHTDATA_PROXY_URL=<if-available>
@@ -27,6 +29,17 @@ CUSTOM_PROXY_URL=<if-available>
 ```
 
 Both `web` and `worker` processes are defined in `Procfile`.
+
+### Behind a proxy
+
+Set `TRUSTED_PROXY_HOPS` to the number of proxies in front of the app: 1 when the
+host's own edge is the only one, 2 with Cloudflare in front of that. At 0 behind a
+proxy, all visitors count as one address, so 30 wrong passwords from anybody stop
+sign-in for everybody for 15 minutes. Do not set it higher than the real number:
+the limits would then count an address that the visitor can make up.
+
+Start the server with `--no-proxy-headers`, as the start scripts do, so that only this
+setting decides. With `BASE_URL` on `https://`, cookies are sent over HTTPS only.
 
 ## Docker Deploy
 
@@ -39,6 +52,8 @@ docker run -p 3000:3000 \
   -e JWT_SECRET=<secret> \
   -e DATABASE_URL=<postgres-url> \
   -e REDIS_URL=<redis-url> \
+  -e BASE_URL=https://<your-domain> \
+  -e TRUSTED_PROXY_HOPS=<number of proxies in front, see above> \
   lakestream
 ```
 

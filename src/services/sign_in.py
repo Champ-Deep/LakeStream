@@ -39,6 +39,8 @@ async def sign_in(pool: Pool, email: str, password: str, address: str) -> User |
     was right, so that guesses sent at the same time are all counted.
     """
     email = email.strip()
+    if "\0" in email:  # Postgres has no such text, so no account has it
+        return None
     account = hashlib.sha256(email.lower().encode()).hexdigest()
     attempt = await _count(pool, account, address)
     user = await get_user_by_email(pool, email)
