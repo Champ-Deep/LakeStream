@@ -517,6 +517,18 @@ def test_what_a_person_ticks_or_folds_out_is_an_entry(entry):
     assert all(f"Extra {i}" in said for i in range(4))
 
 
+@pytest.mark.parametrize("said, value", [
+    ("total downloads: 22{} 000", "221 000"), ("Downloads: many, {}", "many, 1"),
+    ("Acme: tool {}", "Acme: tool 1")])
+async def test_a_label_in_every_value_is_left_out(brain, said, value):
+    page = read("<table><tr><th>Package</th><th>Downloads</th></tr>" + "".join(
+        f"<tr><td>pack {i}</td><td>{said.format(i)}</td></tr>" for i in range(4)) + "</table>", URL)
+    brain.answers = [{"part": 0, "columns": {"Package": 0, "Downloads": 1}}]
+    rows, _ = await rows_of(job("Package", "Downloads"), "s", page, "")
+    assert values(rows)[1] == {"Package": "pack 1", "Downloads": value}
+    assert said.format(1) in rows[1]["Downloads"].quote
+
+
 def test_filters_beside_a_list_are_no_list():
     filters = "".join(
         f"<div class='f'><h3>{n}</h3>" + "".join(

@@ -221,6 +221,8 @@ limit of 120 a minute. Over it Harbinger is told when to try again, and does.
   pages in a row of a site needed a browser or a stealth engine, the next one starts there.
   After a week the cheap ways are tried again. A site that refused every way twice in a row is
   spared the stealth engines for 6 hours.
+- When a table has a column that was asked for, but no values in it, the page is read once more in a
+  browser: a script may fill it in. This is tried again on a site only as long as it helps.
 - A page with text and a search with results are kept for 24 hours. Failures are
   never kept. `"fresh": true` reads again.
 - 120 requests a minute for each key (`DATA_LAYER_RATE_LIMIT`), and 5 pages read

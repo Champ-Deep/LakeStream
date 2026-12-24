@@ -80,6 +80,7 @@ inside long paragraphs depend on how good your model is.
 
 - [LakeStream and self-hosted Firecrawl](docs/compare/firecrawl.md): which one fits what
 - [How many protected sites open](docs/benchmark.md), with the script to run it yourself
+- [What comes back when you ask for a table](docs/tables.md): 770 rows from 18 public pages
 - [Turn a website into an Excel table](docs/guides/website-to-excel.md), step by step
 
 ## More in this repository

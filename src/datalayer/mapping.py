@@ -217,6 +217,24 @@ def _places(group: Group, key: str) -> list[str]:
                     and sorts(k) <= sorts(key)]
 
 
+def _bare(name: str, rows: list[Row]) -> None:
+    """Take off a label that the page repeats in every value of a column, such as "Downloads: ".
+
+    The quote keeps it. A label that is about something else, such as a brand, stays.
+    """
+    cells = [r[name] for r in rows if name in r]
+    parts = [c.value.partition(": ") for c in cells]
+    label = parts[0][0] if len(parts) >= MANY else ""
+    if not re.fullmatch(r"[^\W\d][^:]{0,30}", label) or not all(
+            p[0] == label and p[2].strip() for p in parts):
+        return
+    asked, said = (set(re.findall(r"[^\W_]{3,}", t.lower())) for t in (name, label))
+    if asked & said or all(re.match(r"[$€£¥₹]?\s?\d", p[2]) for p in parts):
+        for row in rows:
+            if name in row:
+                row[name] = Cell(row[name].value.partition(": ")[2].strip(), row[name].quote)
+
+
 def _take(group: Group, picked: dict[str, str], names: list[str]) -> list[Row]:
     rows = []
     places = {n: _places(group, picked[n]) for n in names if n in picked}
@@ -226,6 +244,8 @@ def _take(group: Group, picked: dict[str, str], names: list[str]) -> list[Row]:
         # A folder's listing starts with the way up, which is not one of its entries.
         if names[0] in out and out[names[0]].value not in ("..", "../", "Parent Directory"):
             rows.append(out)
+    for name in names:
+        _bare(name, rows)
     return rows
 
 
