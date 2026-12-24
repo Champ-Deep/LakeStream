@@ -169,10 +169,23 @@ def _belongs(row: Row, many: list[Row], page: Page) -> bool:
     return any(all(agree(c.value, r[n].value) for n, c in row.items() if n in r) for r in many)
 
 
+def _key_in(row: Row, key: str) -> str | None:
+    """Where a row has the value of ``key``: there, or in the same two inner elements when a
+    wrapper around them differs, such as for an entry with fewer pictures."""
+    if key in row:
+        return key
+    inner = key.split(" > ")[-2:]
+    if len(inner) < 2 or not all("." in part for part in inner):
+        return None
+    same = [k for k in row if k.split(" > ")[-2:] == inner]
+    return same[0] if len(same) == 1 else None
+
+
 def _take(group: Group, picked: dict[str, str], names: list[str]) -> list[Row]:
     rows = []
     for row in group.rows:
-        out = {n: _whole(picked[n], row) for n in names if n in picked and picked[n] in row}
+        out = {n: _whole(key, row) for n in names
+               if n in picked and (key := _key_in(row, picked[n]))}
         # A folder's listing starts with the way up, which is not one of its entries.
         if names[0] in out and out[names[0]].value not in ("..", "../", "Parent Directory"):
             rows.append(out)

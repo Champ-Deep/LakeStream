@@ -511,6 +511,18 @@ async def test_the_link_in_a_heading_is_the_name(brain):
     assert [r["Package"].value for r in rows] == ["http", "intl", "uuid"]
 
 
+async def test_an_entry_in_another_wrapper_keeps_its_values(brain):
+    page = read("<ul>" + "".join(
+        f"<li><h3>{n}</h3><div class='{'plain' if i == 1 else 'colours'}'><div class='t'>"
+        f"<p class='kind'>Kind {i}</p></div></div></li>" for i, n in enumerate(NAMES))
+        + "</ul>", URL)
+    keys = page.groups[0].keys
+    brain.answers = [{"part": 0, "columns": {"Name": keys.index("h3"), "Kind": next(
+        i for i, k in enumerate(keys) if k.endswith("p.kind"))}}]
+    rows, _ = await rows_of(job("Name", "Kind"), "s", page, "")
+    assert [r["Kind"].value for r in rows] == ["Kind 0", "Kind 1", "Kind 2"]
+
+
 async def test_the_way_up_is_not_an_entry_of_a_folder():
     page = read("<table><tr><th>Name</th><th>Size</th></tr><tr><td>../</td><td>-</td></tr>"
                 "<tr><td>3.9.0/</td><td>4K</td></tr><tr><td>4.0.0/</td><td>4K</td></tr></table>",
