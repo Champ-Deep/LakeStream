@@ -74,7 +74,7 @@ Enable with `ENABLE_TECH_JUDGE=true`, or per request with `{"judge": true}`.
 ### What ships in this repo
 
 `src/data/tech_signatures.py` — an original, hand-curated set (about
-400 entries) written for this project. It is ours, with no third-party
+350 entries) written for this project. It is ours, with no third-party
 provenance, and is always active.
 
 ### What does not ship, and why

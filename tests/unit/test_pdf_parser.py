@@ -1,6 +1,9 @@
 """Tests for PDF parser."""
 
-from src.scraping.parser import pdf_parser
+import pytest
+from structlog.testing import capture_logs
+
+from src.scraping.parser import pdf_tables
 from src.scraping.parser.pdf_parser import (
     MAX_PDF_BYTES,
     PdfParseResult,
@@ -105,11 +108,16 @@ class TestParsePdf:
         rows = [["Name", "City"], ["Acme", "Oslo"]]
         assert parse_pdf(_pdf(_table(rows))).tables == [rows]
 
-    def test_stops_looking_for_tables_when_time_is_up(self, monkeypatch):
-        monkeypatch.setattr(pdf_parser, "TABLE_SECONDS", -1)
-        result = parse_pdf(_pdf(_table([["Name", "City"], ["Acme", "Oslo"]])))
-        assert result.tables == []
-        assert "Acme" in result.text
+    @pytest.mark.parametrize("limit, value", [("TABLE_SECONDS", 4), ("TABLE_BYTES", 300_000_000)])
+    def test_a_heavy_page_costs_only_its_own_tables(self, monkeypatch, limit, value):
+        monkeypatch.setattr(pdf_tables, limit, value)
+        rows = [["Name", "City"], ["Acme", "Oslo"]]
+        heavy = "\n".join([_text("some text")] * 60_000)
+        with capture_logs() as logs:
+            result = parse_pdf(_pdf(_table(rows), heavy, _table(rows)))
+        assert [(e["event"], e["pages_read"]) for e in logs] == [("pdf_tables_cut", 1)]
+        assert result.tables == [rows]
+        assert result.page_count == 3 and "Acme" in result.text
 
     def test_returns_empty_result_for_invalid_bytes(self):
         result = parse_pdf(b"not a real pdf")

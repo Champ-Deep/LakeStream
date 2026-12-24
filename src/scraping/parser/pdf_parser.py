@@ -1,27 +1,23 @@
 """PDF document parser using PDFium (pypdfium2) and pdfplumber.
 
-PDFium reads text and metadata; pdfplumber reads tables. Both come as wheels
+PDFium reads text and metadata; pdfplumber reads tables (`pdf_tables.py`). Both come as wheels
 with permissive licences (BSD/Apache and MIT), with no system dependencies.
 """
 
 from __future__ import annotations
 
-import io
 import threading
-import time
 from dataclasses import dataclass, field
 
-import pdfplumber
 import pypdfium2 as pdfium
 import structlog
+
+from src.scraping.parser.pdf_tables import read_tables
 
 log = structlog.get_logger()
 
 # Max PDF size to process (10 MB)
 MAX_PDF_BYTES = 10 * 1024 * 1024
-
-# Finding tables is slow, so after this long the pages left are not searched.
-TABLE_SECONDS = 10.0
 
 # PDFium must not be called from two threads at once.
 _pdfium_lock = threading.Lock()
@@ -63,7 +59,7 @@ def parse_pdf(content: bytes) -> PdfParseResult:
         return result
 
     try:
-        result.tables = _read_tables(content)
+        result.tables = read_tables(content)
     except Exception as e:
         log.warning("pdf_table_extraction_error", error=str(e))
 
@@ -95,22 +91,6 @@ def _read_text(content: bytes, result: PdfParseResult) -> None:
         result.word_count = len(result.text.split())
     finally:
         doc.close()
-
-
-def _read_tables(content: bytes) -> list[list[list[str]]]:
-    tables = []
-    stop = time.monotonic() + TABLE_SECONDS
-    with pdfplumber.open(io.BytesIO(content)) as pdf:
-        for number, page in enumerate(pdf.pages, 1):
-            if time.monotonic() > stop:
-                log.info("pdf_tables_cut", pages_read=number - 1, pages=len(pdf.pages))
-                break
-            for table in page.extract_tables():
-                rows = [["" if cell is None else str(cell) for cell in row] for row in table if row]
-                if rows:
-                    tables.append(rows)
-            page.close()  # drops what pdfplumber keeps for the page
-    return tables
 
 
 def pdf_to_markdown(result: PdfParseResult) -> str:

@@ -467,7 +467,10 @@ def _load_wappalyzer_catalog(
                         selectors.append(selector)
                     if isinstance(needs.get("text"), str) and needs["text"]:
                         conditions.append((selector, None, _parse_pattern(needs["text"])))
-                    for attribute, raw in (needs.get("attributes") or {}).items():
+                    attributes = needs.get("attributes")
+                    if not isinstance(attributes, dict):
+                        continue
+                    for attribute, raw in attributes.items():
                         if isinstance(raw, str):
                             conditions.append((selector, attribute, _parse_pattern(raw)))
             if selectors or conditions:

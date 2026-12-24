@@ -302,6 +302,7 @@ class TestDomEvidence:
             "Shop": {"cats": [6], "dom": {
                 "link": {"attributes": {"href": r"/shop-([\d.]+)/\;version:\1"}},
             }},
+            "Malformed": {"cats": [6], "dom": {"link": {"attributes": ["href"]}}},
         })
         catalog = te._Catalog(sigs)
 
