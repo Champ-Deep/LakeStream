@@ -39,6 +39,7 @@ from src.datalayer import dataset_runner, mcp
 from src.datalayer.api import v1
 from src.datalayer.db import close_pool
 from src.datalayer.lookups import clear_old_answers, collect_pending
+from src.datalayer.watches import clear_old_watches
 
 log = structlog.get_logger()
 
@@ -48,7 +49,8 @@ OPENAPI = Path(__file__).parents[2] / "openapi.yaml"
 async def _hourly() -> None:
     """Settle slow lookups, and clear answers and datasets older than 30 days."""
     while get_settings().data_layer_database_url:
-        for job in (collect_pending, clear_old_answers, dataset_runner.clear_old_datasets):
+        for job in (collect_pending, clear_old_answers, dataset_runner.clear_old_datasets,
+                    clear_old_watches):
             try:
                 await job()
             except Exception as e:  # the database may be away; the next hour tries again

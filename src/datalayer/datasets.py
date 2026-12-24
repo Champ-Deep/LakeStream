@@ -26,16 +26,17 @@ KEEP_DAYS = 30
 MAX_OPEN = 20  # datasets a product may have waiting or running
 
 _COUNTS = """
-SELECT d.*, p.pages, p.pages_read, p.pages_failed,
+SELECT d.*, w.every AS watched, p.pages, p.pages_read, p.pages_failed,
        (SELECT count(*) FROM dataset_rows r WHERE r.dataset_id = d.id) AS rows
-FROM datasets d CROSS JOIN LATERAL (
+FROM datasets d LEFT JOIN watches w ON w.dataset_id = d.id AND w.status = 'active'
+CROSS JOIN LATERAL (
     SELECT count(*) AS pages, count(*) FILTER (WHERE status = 'read') AS pages_read,
            count(*) FILTER (WHERE status = 'failed') AS pages_failed
     FROM dataset_pages WHERE dataset_id = d.id) p
 """
 
 
-def _when(value: Any) -> str | None:
+def when(value: Any) -> str | None:
     return service.stamp(value) if value else None
 
 
@@ -47,8 +48,8 @@ def _view(row: Any) -> dict[str, Any]:
         "max_rows": row["max_rows"], "status": row["status"], "problem": row["problem"],
         "limit_reached": row["limit_reached"], "pages": row["pages"],
         "pages_read": row["pages_read"], "pages_failed": row["pages_failed"],
-        "rows": row["rows"], "created_at": _when(row["created_at"]),
-        "started_at": _when(row["started_at"]), "finished_at": _when(row["finished_at"]),
+        "rows": row["rows"], "watched": row["watched"], "created_at": when(row["created_at"]),
+        "started_at": when(row["started_at"]), "finished_at": when(row["finished_at"]),
         "cost_usd": 0,
     }
 
@@ -56,11 +57,11 @@ def _view(row: Any) -> dict[str, Any]:
 # --- cursors ------------------------------------------------------------------------
 
 
-def _cursor(*parts: Any) -> str:
+def cursor_for(*parts: Any) -> str:
     return base64.urlsafe_b64encode(json.dumps([str(p) for p in parts]).encode()).decode()
 
 
-def _position(cursor: str, *kinds: Any) -> list[Any] | None:
+def position(cursor: str, *kinds: Any) -> list[Any] | None:
     if not cursor:
         return None
     try:
@@ -71,7 +72,7 @@ def _position(cursor: str, *kinds: Any) -> list[Any] | None:
                        "cursor") from e
 
 
-def _row_number(value: str) -> int:
+def row_number(value: str) -> int:
     number = int(value)
     if not 0 <= number < 2**63:
         raise ValueError
@@ -187,7 +188,8 @@ async def create(
         if before is not None:
             return before, True
         if await conn.fetchval("SELECT count(*) FROM datasets WHERE product = $1 "
-                               "AND status IN ('queued', 'running')", key.product) >= MAX_OPEN:
+                               "AND status IN ('queued', 'running') AND watch_of IS NULL",
+                               key.product) >= MAX_OPEN:
             raise ApiError("rate_limited", f"At most {MAX_OPEN} datasets can wait or run at the "
                            "same time", retry_after=60)
         dataset_id = await conn.fetchval(
@@ -227,10 +229,11 @@ async def add_pages(conn: Any, dataset_id: UUID, urls: list[str], found_by: str)
 # --- read and cancel ----------------------------------------------------------------
 
 
-async def _find(db: Any, key: Key, given: str) -> Any:
+async def find(db: Any, key: Key, given: str) -> Any:
     try:
         row = await db.fetchrow(
-            _COUNTS + "WHERE d.id = $1 AND d.product = $2", UUID(given), key.product)
+            _COUNTS + "WHERE d.id = $1 AND d.product = $2 AND d.watch_of IS NULL",
+            UUID(given), key.product)
     except ValueError:
         row = None
     if row is None:
@@ -239,46 +242,47 @@ async def _find(db: Any, key: Key, given: str) -> Any:
 
 
 async def get(key: Key, given: str) -> dict[str, Any]:
-    return _view(await _find(await get_pool(), key, given))
+    return _view(await find(await get_pool(), key, given))
 
 
 async def list_all(key: Key, limit: int, cursor: str) -> dict[str, Any]:
-    after = _position(cursor, UUID)
+    after = position(cursor, UUID)
     rows = await (await get_pool()).fetch(
-        _COUNTS + "WHERE d.product = $1 AND ($2::uuid IS NULL OR (d.created_at, d.id) < "
+        _COUNTS + "WHERE d.product = $1 AND d.watch_of IS NULL "
+        "AND ($2::uuid IS NULL OR (d.created_at, d.id) < "
         "(SELECT created_at, id FROM datasets WHERE id = $2 AND product = $1)) "
         "ORDER BY d.created_at DESC, d.id DESC LIMIT $3",
         key.product, after[0] if after else None, limit + 1)
     data = [_view(r) for r in rows[:limit]]
     return {"data": data,
-            "next_cursor": _cursor(data[-1]["id"]) if len(rows) > limit else None}
+            "next_cursor": cursor_for(data[-1]["id"]) if len(rows) > limit else None}
 
 
 async def rows(key: Key, given: str, limit: int, cursor: str) -> dict[str, Any]:
     pool = await get_pool()
-    dataset = await _find(pool, key, given)
-    after = _position(cursor, _row_number)
+    dataset = await find(pool, key, given)
+    after = position(cursor, row_number)
     found = await pool.fetch(
         "SELECT r.id, r.cells, r.found_in, p.url, p.read_at FROM dataset_rows r "
         "JOIN dataset_pages p ON p.id = r.page_id WHERE r.dataset_id = $1 AND r.id > $2 "
         "ORDER BY r.id LIMIT $3", dataset["id"], after[0] if after else 0, limit + 1)
     return {"data": [{"id": str(r["id"]), "cells": r["cells"], "found_in": r["found_in"],
-                      "source_url": r["url"], "fetched_at": _when(r["read_at"])}
+                      "source_url": r["url"], "fetched_at": when(r["read_at"])}
                      for r in found[:limit]],
-            "next_cursor": _cursor(found[limit - 1]["id"]) if len(found) > limit else None}
+            "next_cursor": cursor_for(found[limit - 1]["id"]) if len(found) > limit else None}
 
 
 async def pages(key: Key, given: str, limit: int, cursor: str) -> dict[str, Any]:
     pool = await get_pool()
-    dataset = await _find(pool, key, given)
-    after = _position(cursor, _row_number)
+    dataset = await find(pool, key, given)
+    after = position(cursor, row_number)
     found = await pool.fetch(
         "SELECT * FROM dataset_pages WHERE dataset_id = $1 AND id > $2 ORDER BY id LIMIT $3",
         dataset["id"], after[0] if after else 0, limit + 1)
     return {"data": [{"url": p["url"], "found_by": p["found_by"], "status": p["status"],
                       "problem": p["problem"], "source": p["source"], "rows": p["rows"],
-                      "fetched_at": _when(p["read_at"])} for p in found[:limit]],
-            "next_cursor": _cursor(found[limit - 1]["id"]) if len(found) > limit else None}
+                      "fetched_at": when(p["read_at"])} for p in found[:limit]],
+            "next_cursor": cursor_for(found[limit - 1]["id"]) if len(found) > limit else None}
 
 
 async def cancel(
@@ -286,7 +290,7 @@ async def cancel(
 ) -> dict[str, Any]:
     """Stop a dataset. Its rows so far stay. One that has ended is left as it is."""
     async with (await get_pool()).acquire() as conn, conn.transaction():
-        dataset = await _find(conn, key, given)
+        dataset = await find(conn, key, given)
         if await conn.fetchval(
                 "UPDATE datasets SET status = 'cancelled', finished_at = now(), "
                 "lease_until = NULL WHERE id = $1 AND status IN ('queued', 'running') "
@@ -295,4 +299,4 @@ async def cancel(
                 conn, actor_type=actor_type, actor_id=key.product, key_id=key.id,
                 owner_id=key.product, action="dataset.cancel", target_type="dataset",
                 target_id=given, outcome="ok", request_id=request_id, changed_fields=["status"])
-        return _view(await _find(conn, key, given))
+        return _view(await find(conn, key, given))
