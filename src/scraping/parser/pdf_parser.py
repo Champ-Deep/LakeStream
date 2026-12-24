@@ -1,10 +1,10 @@
-"""Text, tables and metadata from PDF bytes. `pdf_reader.py` does the reading."""
+"""Text, tables and metadata from PDF bytes. `document_reader.py` does the reading."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from src.scraping.parser.pdf_reader import read_pdf
+from src.scraping.parser.document_reader import read_aside
 
 # Max PDF size to process (10 MB)
 MAX_PDF_BYTES = 10 * 1024 * 1024
@@ -17,6 +17,7 @@ class PdfParseResult:
     metadata: dict = field(default_factory=dict)
     word_count: int = 0
     page_count: int = 0
+    complete: bool = True  # False when a limit or a damaged file cut it short
 
 
 def parse_pdf(content: bytes) -> PdfParseResult:
@@ -36,9 +37,10 @@ def parse_pdf(content: bytes) -> PdfParseResult:
             f"PDF too large ({len(content)} bytes, max {MAX_PDF_BYTES})"
         )
 
-    result = PdfParseResult()
+    parts, complete = read_aside("pdf", content)
+    result = PdfParseResult(complete=complete)
     pages = []
-    for part in read_pdf(content):
+    for part in parts:
         if "metadata" in part:
             result.page_count = part["page_count"]
             result.metadata = {**part["metadata"], "page_count": result.page_count}

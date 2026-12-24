@@ -6,7 +6,7 @@ import time
 import pytest
 from structlog.testing import capture_logs
 
-from src.scraping.parser import pdf_reader
+from src.scraping.parser import document_reader
 from src.scraping.parser.pdf_parser import (
     MAX_PDF_BYTES,
     PdfParseResult,
@@ -112,22 +112,23 @@ class TestParsePdf:
         rows = [["Name", "City"], ["Acme", "Oslo"]]
         assert parse_pdf(_pdf(_table(rows))).tables == [rows]
 
-    @pytest.mark.parametrize("limit, value", [("PDF_SECONDS", 4), ("PDF_BYTES", 300_000_000)])
+    @pytest.mark.parametrize("limit, value", [("READ_SECONDS", 4), ("READ_BYTES", 300_000_000)])
     def test_a_heavy_page_costs_only_its_own_tables(self, monkeypatch, limit, value):
-        monkeypatch.setattr(pdf_reader, limit, value)
+        monkeypatch.setattr(document_reader, limit, value)
         rows = [["Name", "City"], ["Acme", "Oslo"]]
         heavy = "\n".join([_text("some text")] * 60_000)
         with capture_logs() as logs:
             result = parse_pdf(_pdf(_table(rows), heavy, _table(rows)))
-        assert [(e["event"], e["pages_with_tables_read"]) for e in logs] == [("pdf_cut", 1)]
+        assert [(e["event"], e["pages_with_tables"]) for e in logs] == [("document_cut", 1)]
         assert result.tables == [rows]
         assert result.page_count == 3 and "Acme" in result.text
 
     def test_keeps_the_pages_before_it_becomes_too_much_text(self, monkeypatch):
-        monkeypatch.setattr(pdf_reader, "MAX_PRINTED", 1_000)
+        monkeypatch.setattr(document_reader, "MAX_PRINTED", 1_000)
         result = parse_pdf(_pdf(_text("First page"), _text("long " * 400)))
         assert result.text == "First page"
         assert result.page_count == 2
+        assert not result.complete
 
     async def test_waiting_documents_leave_the_shared_threads_free(self):
         waiting = [in_document_thread(time.sleep, 0.3) for _ in range(12)]

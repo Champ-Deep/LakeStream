@@ -28,6 +28,7 @@ class FakePdfResult:
     metadata = {"author": "Ada", "title": "My PDF"}
     word_count = 2
     page_count = 1
+    complete = False
 
 
 class TestProcessPdf:
@@ -57,6 +58,7 @@ class TestProcessPdf:
         assert dto.data_type == DataType.DOCUMENT
         assert dto.title == "My PDF"
         assert dto.metadata["text_content"] == "# hello world"
+        assert dto.metadata["complete"] is False
         worker.export_results.assert_awaited_once()
 
     @pytest.mark.asyncio

@@ -158,6 +158,7 @@ class DocumentMetadata(BaseModel):
     tables: list[list[list[str]]] = []
     word_count: int = 0
     text_content: str = ""
+    complete: bool = True  # False when a limit or a damaged file cut it short
 
 
 # --- Ingest API models (Chrome extension, external tools) ---

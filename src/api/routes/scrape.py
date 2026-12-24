@@ -554,6 +554,7 @@ async def extract_pdf(request: Request):
                 "word_count": result.word_count,
                 "page_count": result.page_count,
                 "table_count": len(result.tables),
+                "complete": result.complete,
             }
     except ValueError as e:
         return {"success": False, "error": str(e)}
