@@ -1,5 +1,9 @@
 # LakeStream v2 vs Firecrawl, Apify & the Open-Source Field
 
+> **Kept as a record of July 2026.** Prices, features and results have changed since. Current pages:
+> [LakeStream and self-hosted Firecrawl](docs/compare/firecrawl.md) and
+> [how many protected sites open](docs/benchmark.md).
+
 **Date:** 2026-07-10 · **Supersedes:** `FIRECRAWL_COMPARISON.md` (see [What changed](#3-what-changed-since-the-last-comparison))
 
 All competitor features and prices were fetched fresh from live documentation and pricing pages on 2026-07-10 (source URLs in the [Appendix](#13-appendix)). All LakeStream claims are traced to source files in this repo. The LakeStream output sample in §6 was captured live from this codebase on the same date.

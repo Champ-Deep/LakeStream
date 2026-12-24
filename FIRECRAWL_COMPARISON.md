@@ -1,6 +1,7 @@
 # LakeStream vs Firecrawl (superseded)
 
-> **This document has been superseded by [`SCRAPER_COMPARISON.md`](./SCRAPER_COMPARISON.md)** (2026-07-10), which covers Firecrawl, Apify, and the open-source field with fresh pricing and live-captured output samples.
+> **Superseded.** The current page is [LakeStream and self-hosted Firecrawl](docs/compare/firecrawl.md).
+> [`SCRAPER_COMPARISON.md`](./SCRAPER_COMPARISON.md) keeps the comparison of July 2026.
 
 The analysis previously in this file predated several LakeStream v2 features and contained claims that are no longer true, including:
 
@@ -9,4 +10,4 @@ The analysis previously in this file predated several LakeStream v2 features and
 - Old tier names/prices (`basic_http` $0.0001 …) — current tiers are `lightpanda` $0.001 / `playwright` $0.003 / `playwright_proxy` $0.0035 (`src/config/constants.py`).
 - Firecrawl `/v0` API references — Firecrawl is on v2, and its crawl/extract endpoints are job-based.
 
-See `SCRAPER_COMPARISON.md` for the current comparison.
+See [docs/compare/firecrawl.md](docs/compare/firecrawl.md) for the current comparison.

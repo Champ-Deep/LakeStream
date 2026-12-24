@@ -22,7 +22,10 @@ The old name in `PLAYWRIGHT_STEALTH_ENGINES` now means `camoucat`.
   there for a week (`src/datalayer/site_routes.py`).
 
 - A site that refused every way twice in a row is left alone by the engines for 6
-  hours. They need 40 to 170 seconds to give up.
+  hours. They need 10 to 170 seconds to give up. A plain "no" from Cloudflare,
+  Akamai or CloudFront is not waited for.
+- On a machine with a virtual screen (`xvfb-run`), `PLAYWRIGHT_HEADLESS=false` opened
+  one more of the 15 sites, Glassdoor. The Docker images have no screen.
 
 Measured on 24 December 2026 with `benchmarks/refusal_bench.py`, from a data
 centre and through a gateway that opens the TLS connection itself, so a site
@@ -38,6 +41,10 @@ G2 opened once and refused on a second visit 10 minutes later. Crunchbase,
 Glassdoor, Indeed, Capterra, Similarweb and Trustpilot stayed closed. One of the
 9 is Adobe, whose address in the list now answers 404. A home or office
 connection should do better; that is not measured yet.
+
+Later the same day LakeStream was compared with Crawl4AI and Scrapling, see
+[benchmark.md](benchmark.md). There Capterra opened and Zillow did not, through another
+way out of the same machine.
 
 The rest of this page is the October 2026 work, measured with the old engine.
 

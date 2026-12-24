@@ -1,333 +1,109 @@
-# 🌊 LakeStream
+# LakeStream
 
-<p align="center">
-  <strong>B2B Web Scraping & Data Extraction Platform</strong><br>
-  Built for speed, built for scale, built for your business. 🚀
-</p>
+**Ask for data. Get a table.** LakeStream turns a question into a table, with the source beside
+every value. It runs on your own server, and its code is open under the MIT licence.
 
-<p align="center">
-  <a href="https://python.org"><img src="https://img.shields.io/badge/Python-3.12+-blue?logo=python" alt="Python"></a>
-  <a href="https://github.com/Champ-Deep/LakeStream/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-green" alt="License"></a>
-  <a href="https://github.com/Champ-Deep/LakeStream/actions/workflows/ci.yml"><img src="https://github.com/Champ-Deep/LakeStream/actions/workflows/ci.yml/badge.svg?branch=release/v2" alt="CI"></a>
-</p>
+![A person asks for every book on a site and gets a table with titles and prices](docs/images/collect.gif)
 
----
+The site in the recording is a practice shop whose prices never change. We altered three stored rows
+before the last step, so that there was something to find.
 
-## ✨ What is LakeStream?
+You write what you want to know. LakeStream proposes the columns, reads the pages, and fills one
+row for each thing it finds. Select a value to see the words it was read from and the page they
+stand on:
 
-LakeStream is a **powerful B2B web scraping platform** that extracts valuable data from any website: blogs, articles, pricing pages, contact info, tech stacks, and more! 
+![A price in the table, opened, with the sentence on the page and the address of the page](docs/images/source.jpg)
 
-Whether you're an **SEO team** monitoring competitors or a **data team** building enrichment pipelines, LakeStream handles the heavy lifting so you can focus on insights. 💡
+## Start it
 
----
-
-## ⚡ Quick Start
+You need Docker, two passwords that you make up, and a language model. For questions without an
+address you also need a [SearXNG](https://github.com/searxng/searxng) search server. The model can be a small one on
+the same machine: LakeStream is tested with Qwen 3.5 4B on four processor cores.
 
 ```bash
-# 1️⃣ Install dependencies
-pip install -r requirements.txt
-
-# 2️⃣ Start infrastructure (PostgreSQL + Redis)
-make docker-up
-
-# 3️⃣ Run the API & worker
-make dev          # API on http://localhost:8000
-make worker       # Background job processor
+git clone https://github.com/Champ-Deep/LakeStream.git && cd LakeStream
+# 1. Write .env.datalayer (docs/DATA_LAYER.md, "Run it", lists the values) and put a model at ./models/model.gguf
+# 2. Start the service, its database and the model
+docker compose --env-file .env.datalayer -f docker-compose.datalayer.yml --profile model up -d --build
+# 3. Make a key
+docker compose --env-file .env.datalayer -f docker-compose.datalayer.yml exec api \
+  python -m src.datalayer.keys create lakestream --scopes datasets:read datasets:write
 ```
 
-**Boom!** You're ready to scrape. 🎉
-
----
-
-## 🏗️ Architecture
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│                         LakeStream                               │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│   ┌──────────────┐     ┌──────────────┐     ┌──────────────┐  │
-│   │   FastAPI   │────▶│  Job Queue   │────▶│   Workers    │  │
-│   │     API     │     │    (arq)     │     │   (async)    │  │
-│   └──────────────┘     └──────────────┘     └──────────────┘  │
-│         │                                           │           │
-│         │              ┌──────────────┐            │           │
-│         └─────────────▶│  PostgreSQL  │◀───────────┘           │
-│                        │   Database   │                       │
-│                        └──────────────┘                       │
-│                               │                                 │
-│                               ▼                                 │
-│                        ┌──────────────┐                        │
-│                        │     n8n      │                        │
-│                        │ Enrichment   │                        │
-│                        └──────────────┘                        │
-│                                                                  │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-### 🔥 Three-Tier Adaptive Scraping
-
-| Tier | What It Does | Best For |
-|------|--------------|----------|
-| ⚡ **LightPanda** | Plain HTTP fetch, or a LightPanda browser when `LIGHTPANDA_WS_URL` is set | Most sites: always the first attempt |
-| 🕵️ **Playwright** | Full Chromium with stealth defaults | SPAs, dynamic content, JS-heavy pages |
-| 🛡️ **Playwright + Residential Proxy** | Routes Playwright through a residential IP pool | Cloudflare, DataDome, PerimeterX, geo-walls |
-
-LakeStream **automatically escalates** between tiers when it detects blocks, CAPTCHAs, tiny responses, or an empty single-page-app shell that needs a browser. The proxy tier joins the chain only when a proxy is configured.
-
----
-
-## 🎯 Use Cases
-
-### For SEO Teams 🔍
-
-> "I need to monitor my competitors' content strategy."
-
-```python
-# Scrape competitor blog posts
-from src.services.scraper import ScraperService
-
-scraper = ScraperService()
-result = await scraper.scrape("https://competitor.com/blog")
-
-print(result["title"])        # Blog post title
-print(result["markdown"])     # Full content in Markdown
-print(result["metadata"])     # Author, date, tags
-```
-
-| 🎯 Task | 💼 How LakeStream Helps |
-|---------|------------------------|
-| **Competitor Blogging** | Monitor posting frequency, topics, engagement |
-| **Content Gaps** | Find topics competitors cover that you don't |
-| **Pricing Monitoring** | Track competitor pricing pages in real-time |
-| **Backlink Analysis** | Discover who's linking to competitors |
-| **Site Audits** | Extract all pages for technical SEO analysis |
-
-### For Data Teams 📊
-
-> "I need to build B2B enrichment pipelines."
-
-```python
-# Enrich company data at scale
-from src.services.scraper import ScraperService
-from src.models.scraping import ScrapingTier
-
-# Scrape with specific tier
-scraper = ScraperService()
-result = await scraper.scrape(
-    "https://techcompany.com/about",
-    tier=ScrapingTier.PLAYWRIGHT
-)
-
-# Extract structured data
-print(result["markdown"])     # Clean Markdown
-print(result["metadata"])     # JSON with title, description, etc.
-```
-
-| 🎯 Task | 💼 How LakeStream Helps |
-|---------|------------------------|
-| **Lead Generation** | Extract contact info, job titles, company data |
-| **Tech Stack Detection** | Identify tools/tech used on any site |
-| **Market Research** | Scrape industry blogs, news, resources |
-| **Data Enrichment** | Fill gaps in existing databases |
-| **API Alternative** | Get data when APIs don't exist |
-
----
-
-## 🔧 Configuration
-
-Create a `.env` file:
+Then ask for a table:
 
 ```bash
-# Database
-DATABASE_URL=postgresql://user:pass@localhost:5432/lakedb
-
-# Redis
-REDIS_URL=redis://localhost:6379
-
-# 🔐 Proxy (optional - for Tier 3)
-BRIGHTDATA_PROXY_URL=
-SMARTPROXY_URL=
-
-# 🔍 LakeCurrent (search discovery)
-LAKECURRENT_BASE_URL=http://localhost:8001
-
-# 🔑 Authentication
-JWT_SECRET=your-secret-key
-
-# Admin account created by migrations.
-# Set this to activate the account (openssl rand -base64 24).
-# If it is unset, that account cannot log in.
-# Changing it and restarting rotates the password.
-ADMIN_EMAIL=admin@lakeb2b.internal
-ADMIN_PASSWORD=
+curl -s localhost:8090/api/v1/datasets -H "Authorization: Bearer $KEY" \
+  -H "content-type: application/json" -H "Idempotency-Key: first-try" -d '{
+  "task": "Every book with its price", "urls": ["https://books.toscrape.com/"],
+  "columns": [{"name": "Title"}, {"name": "Price"}], "max_pages": 4}'
 ```
 
-`ADMIN_PASSWORD` is read from the environment (or `.env`) when migrations run. Leave it unset and the seeded admin stays unable to log in. Set it and startup stores a bcrypt hash of that value. Admins create all other accounts.
+The answer has an `id`. `GET /api/v1/datasets/{id}/rows` gives the rows, each with its quotes and
+its page, and `/pages` says what happened on every page. To do the same in a browser, connect the web app:
+[The Collect screen](docs/DATA_LAYER.md#the-collect-screen).
 
----
+## What it does
 
-## 📚 API Examples
+- **Plans before it reads.** One sentence becomes columns and web searches that you can change.
+- **Shows its source.** A value whose words are not on the page is dropped, so a model cannot make
+  one up. It can still pick the wrong column, which is why the words are there to check.
+- **Follows lists** to page 2, 3 and so on, up to the limits you set.
+- **Watches.** The same pages again every day, week or month, with a list of new, changed and gone rows.
+- **Says why a page is missing**, for example that the site refused, instead of leaving a gap.
+- **Works with your tools.** CSV with the source of each value, a [REST API](openapi.yaml), and an
+  MCP server so that Claude and other agents can ask for a table. A step that changes something
+  is previewed first.
 
-### Scrape a Single URL
+## How it reads a page
 
-```python
-import asyncio
-from src.services.scraper import ScraperService
+It tries the cheapest way first and goes on only when a site refuses:
 
-async def main():
-    scraper = ScraperService()
-    result = await scraper.scrape("https://example.com")
-    
-    print(result["markdown"])  # Clean content
-    print(result["metadata"])  # {title, author, date, ...}
+1. A plain request, which takes a fraction of a second.
+2. A normal browser, for pages that are built by scripts.
+3. Two browsers made for sites that turn automation away. They are slow and need about 1 GB of memory each.
+4. Your own proxy, only if you set one. Nothing here buys access or logs in for you.
 
-asyncio.run(main())
-```
+What works for a site is remembered, so the next page starts there.
 
-### Discover Domains from Search
+### What it opens, and what it does not
 
-```python
-from src.services.lakecurrent import LakeCurrentClient
+On 24 December 2026 it opened 8 of 15 well-known sites that turn programs away, from a data centre and
+without a paid proxy. Crawl4AI and Scrapling opened the same 8. G2, Crunchbase, Indeed, Similarweb,
+Trustpilot and Zillow stayed shut for all three. [Every result, with its limits](docs/benchmark.md).
 
-client = LakeCurrentClient(
-    base_url="http://localhost:8001",
-    timeout=15.0
-)
-results = await client.search("B2B SaaS companies", limit=10)
+It reads public pages. Pages behind a login stay closed. One of its browsers can pass a check that only
+looks at the browser; a puzzle with pictures ends the attempt. Tables, lists and product pages work best. A picture of a table does not work, and values
+inside long paragraphs depend on how good your model is.
 
-for r in results.results:
-    print(r.url, r.title)
-```
+## Compare
 
-### Map All URLs on a Domain
+- [LakeStream and self-hosted Firecrawl](docs/compare/firecrawl.md): which one fits what
+- [How many protected sites open](docs/benchmark.md), with the script to run it yourself
+- [Turn a website into an Excel table](docs/guides/website-to-excel.md), step by step
 
-```python
-from src.services.crawler import CrawlerService
+## More in this repository
 
-crawler = CrawlerService()
-urls = await crawler.map_domain("https://example.com", limit=100)
+| You want to | Read |
+| --- | --- |
+| Run datasets, watches, page reading and search as one service | [docs/DATA_LAYER.md](docs/DATA_LAYER.md) |
+| Run the web app with its crawler, and deploy it | [docs/DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md) |
+| Crawl a whole domain for articles, contacts and prices | [docs/API.md](docs/API.md) |
+| See what technology a site uses | [docs/TECH_CATALOG.md](docs/TECH_CATALOG.md) |
+| Open a table in ChampSets | [docs/CHAMPSET_ADAPTER.md](docs/CHAMPSET_ADAPTER.md) |
+| Know how refused pages are handled | [docs/stealth-fallback.md](docs/stealth-fallback.md) |
 
-print(f"Found {len(urls)} URLs")
-```
+## Work on it
 
----
-
-## 🔗 ChampSet adapter
-
-LakeStream is ChampSet's ingestion adapter. Two endpoints, both needing a login or an `X-API-Key`:
-
-| Endpoint | In | Out |
-|----------|----|-----|
-| `POST /api/champset/fetch` | `{"url": "https://site.com/page"}` | `{title, text, markdown, tier_used, status_code}`: the contract ChampSet's `LAKESTREAM_FETCH_URL` provider reads |
-| `POST /api/champset/rows` | `{"domain": "site.com", "template": "wordpress", "max_pages": 25}` | `{rows, counts, columns, cost_usd}`: one flat row per article, contact, pricing plan, tech stack and page, with the CSV export columns |
-
-Both run with no database or queue. On Cloudflare they run as a standalone service (`SERVICE_MODE=adapter`, `Dockerfile.adapter`) behind a Worker: see [docs/CLOUDFLARE.md](docs/CLOUDFLARE.md) and [docs/CHAMPSET_ADAPTER.md](docs/CHAMPSET_ADAPTER.md).
+Python 3.12 or newer.
 
 ```bash
-curl -s -X POST http://localhost:8000/api/champset/rows \
-  -H "X-API-Key: $LAKESTREAM_API_KEY" -H 'content-type: application/json' \
-  -d '{"domain":"example.com","template":"wordpress","max_pages":10}'
-```
-
----
-
-## 🧪 Testing
-
-```bash
-# Run all tests
+make install-dev
 make test
-
-# Run specific test
-pytest tests/unit/scraping/test_lake_fetcher.py -v
-
-# Run with coverage
-pytest --cov=src tests/
+make lint
 ```
 
----
+Open a pull request with what you changed and how you tried it. Site owners' terms and the privacy
+law where you are apply to what you collect.
 
-## 📊 Benchmarking
-
-Compare tier performance:
-
-```bash
-python benchmarks/scrapling_benchmark.py https://example.com https://python.org
-```
-
----
-
-## 🔌 API Endpoints
-
-### Web Dashboard
-| Endpoint | Description |
-|----------|-------------|
-| `GET /` | Main dashboard |
-| `GET /jobs` | Job list |
-| `GET /results` | Browse extracted data |
-| `GET /domains` | Domain analytics |
-| `GET /tech` | Tech Lookup (catalog engine, paste domains) |
-| `GET /tech-detect` | Tech Detect (single URL, CSV batch, category filter) |
-
-### Technology detection: two engines
-
-Both are available and neither replaces the other:
-
-| Surface | Engine | How it works |
-|---------|--------|--------------|
-| `/tech`, `/api/tech/*` | Catalog engine (`src/scraping/parser/tech_engine.py`) | LakeStream's own curated fingerprint set, precompiled once per process and matched against targeted page fields (script URLs, one named header, a cookie, a meta tag). Measured ~2600x faster than matching every pattern over the whole document. |
-| `/tech-detect`, `tech_detect_jobs` | `TechParser` and the catalog engine (`src/scraping/parser/wappalyzer_runner.py`) | Runs both over the same curated signatures and merges what they find. |
-
-Per tracked domain, one optional add-on layer runs homepage-only and is off
-by default. Set it on the tracked-domain row:
-
-| Flag | Effect |
-|------|--------|
-| `tech_stack_llm_fallback` | Asks the LLM for a stack guess, only when nothing recommended was detected |
-
-No Wappalyzer code or catalog is part of LakeStream. `TECH_CATALOG_PATH` adds
-one of your own for wider coverage; see `docs/TECH_CATALOG.md` and `docs/adding-tech-signatures.md`.
-Signatures live in `src/data/tech_signatures.py`, whose header documents the
-accuracy rules that keep `cdn` and `hosting` false positives at a measured
-~1.3%.
-
-### REST API
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/api/scrape/execute` | POST | Create scrape job |
-| `/api/scrape/status/{job_id}` | GET | Job status |
-| `/api/discover/search` | POST | Search-driven discovery |
-| `/api/export/csv/{job_id}` | GET | Export as CSV |
-| `/api/champset/fetch` | POST | One URL to readable text (ChampSet adapter) |
-| `/api/champset/rows` | POST | One domain to flat rows (ChampSet adapter) |
-| `/api/health` | GET | Health check |
-
----
-
-## 🤝 Contributing
-
-1. 🍴 Fork the repo
-2. 🌿 Create a branch (`git checkout -b feature/amazing`)
-3. 💻 Make your changes
-4. ✅ Run tests (`make test`)
-5. 📝 Commit with clear messages
-6. 🚀 Submit a PR
-
----
-
-## 📄 License
-
-**MIT License**. See [LICENSE](LICENSE) for details.
-
----
-
-## 🙏 Acknowledgments
-
-- 🐍 Python community, for making this all possible
-- 💜 **You**, for choosing LakeStream!
-
----
-
-<p align="center">
-  <sub>Built with ❤️ by <a href="https://lakeb2b.com">Lake B2B</a></sub>
-</p>
+[MIT](LICENSE). Copyright 2026 Lake B2B.
