@@ -110,6 +110,16 @@ class Settings(BaseSettings):
     # also has a spend cap that starts at $0 (python -m src.datalayer.spend).
     data_layer_treg_key: str = ""
     data_layer_treg_url: str = "https://treg.to"
+    # The language model that plans datasets and reads pages with no clear structure: any
+    # OpenAI-style server of our own, such as http://model:8080/v1. Its calls are not under
+    # the spend caps, so never put one here that bills for each call. Empty = datasets work
+    # on pages whose own names fit the columns, and other pages say needs_model.
+    data_layer_model_url: str = ""
+    data_layer_model: str = ""
+    data_layer_model_key: str = ""
+    data_layer_model_timeout: float = 300.0
+    data_layer_model_calls: int = 1  # questions at the same time
+    data_layer_dataset_runs: int = 2  # datasets worked on at the same time
     # The whsec_ secrets Harbinger signs its events with, separated by spaces.
     # Empty = every event is refused.
     data_layer_harbinger_webhook_secrets: str = ""

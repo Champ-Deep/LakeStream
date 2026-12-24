@@ -19,6 +19,11 @@ services:
       DATA_LAYER_TREG_KEY: ${DATA_LAYER_TREG_KEY:-}
       # Empty = events from Harbinger are refused.
       DATA_LAYER_HARBINGER_WEBHOOK_SECRETS: ${DATA_LAYER_HARBINGER_WEBHOOK_SECRETS:-}
+      # The language model that plans datasets and reads pages with no clear structure. It has
+      # to run on a server of our own: its calls are not under the spend caps. Empty = none.
+      # With the "model" part below: DATA_LAYER_MODEL_URL=http://model:8080/v1
+      DATA_LAYER_MODEL_URL: ${DATA_LAYER_MODEL_URL:-}
+      DATA_LAYER_MODEL: ${DATA_LAYER_MODEL:-local}
       # LakeStream's settings need it to start. Nothing here signs a login with it.
       JWT_SECRET: ${JWT_SECRET:?set it}
     ports:
@@ -28,6 +33,18 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+    restart: unless-stopped
+
+  # Starts only with --profile model. Put a GGUF file at ./models/model.gguf first. Tested
+  # with Qwen 3.5 4B (Q4_K_M, about 3 GB of memory) on 4 processor cores.
+  model:
+    profiles: [model]
+    image: ghcr.io/ggml-org/llama.cpp:server
+    command: >-
+      -m /models/model.gguf --host 0.0.0.0 --port 8080 -c 16384 -np 1 --jinja
+      --reasoning-budget 0
+    volumes:
+      - ./models:/models:ro
     restart: unless-stopped
 
   postgres:
