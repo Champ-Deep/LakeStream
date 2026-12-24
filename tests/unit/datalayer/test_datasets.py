@@ -154,8 +154,22 @@ async def test_prices_that_a_script_fills_in_are_read_with_a_browser(
     assert web.read == [at] * times
 
 
-async def test_a_site_whose_browser_page_has_no_more_is_asked_once(web, make):
+@pytest.mark.parametrize("loading", [
+    table(("Plan 1", "$1"), ("Plan 2", "$2"), ("Plan 3", "$3")),
+    table(("Plan 1", ""), ("Plan 2", "")) + "<ul><li>Our products</li><li>Our prices</li></ul>"])
+async def test_a_browser_page_that_still_loads_takes_no_rows_away(web, make, see, loading):
+    at = "https://shop.example/plans"
+    web.pages = {at: table(*((f"Plan {i}", "") for i in range(12)))}
+    web.scripted = {at: loading}
+    given = (await make()).json()["id"]
+    await dataset_runner.run_next()
+    assert len((await see(given, "/rows"))["data"]) == 12
+
+
+@pytest.mark.parametrize("refused", [False, True])
+async def test_a_site_whose_browser_page_has_no_more_is_asked_once(web, make, refused):
     pages = [f"https://shop.example/plans/{i}" for i in range(3)]
+    web.scripted = dict.fromkeys(pages, 403) if refused else {}
     web.pages = {at: table(*((f"Plan {i} {at[-1]}", "") for i in range(3))) for at in pages}
     await make(urls=pages)
     await dataset_runner.run_next()

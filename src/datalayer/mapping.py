@@ -175,7 +175,7 @@ def _belongs(row: Row, many: list[Row], page: Page) -> bool:
     return any(all(agree(c.value, r[n].value) for n, c in row.items() if n in r) for r in many)
 
 
-def awaited(names: list[str], page: Page) -> set[str]:
+def awaited(names: list[str], page: Page) -> dict[tuple[str, ...], set[str]]:
     """Asked columns that a table of the page has, but with a value in few rows or none.
 
     Most often a script fills them in, such as a price in the reader's own currency.
@@ -183,8 +183,25 @@ def awaited(names: list[str], page: Page) -> set[str]:
     def words(text: str) -> set[str]:
         return set(re.findall(r"[^\W_]{3,}", text.lower()))
 
-    return {n for g in page.groups if g.kind == "table" and len(g.rows) >= MANY
-            for c in g.blank for n in names if words(n) & words(c)}
+    found: dict[tuple[str, ...], set[str]] = {}
+    for g in page.groups:
+        if g.kind == "table" and len(g.rows) >= MANY and (
+                empty := {n for c in g.blank for n in names if words(n) & words(c)}):
+            found.setdefault(g.names, set()).update(empty)
+    return found
+
+
+def is_fuller(names: list[str], page: Page, again: Page) -> bool:
+    """Whether ``again`` has a table of ``page`` with values where they were awaited.
+
+    It has to be all there: a page that still loads can have a few finished rows. One or two
+    can come and go between two readings.
+    """
+    before, after = awaited(names, page), awaited(names, again)
+    return any(
+        again.sizes[table] >= 0.9 * page.sizes[table] and any(
+            g.names == table for g in again.groups if g.kind == "table")
+        and after.get(table, set()) < empty for table, empty in before.items())
 
 
 def _mostly_empty(names: list[str], group: Group) -> dict[str, str]:
@@ -220,7 +237,7 @@ def _places(group: Group, key: str) -> list[str]:
 def _bare(name: str, rows: list[Row]) -> None:
     """Take off a label that the page repeats in every value of a column, such as "Downloads: ".
 
-    The quote keeps it. A label that is about something else, such as a brand, stays.
+    The quote keeps it. A label that says more than the column's name stays.
     """
     cells = [r[name] for r in rows if name in r]
     parts = [c.value.partition(": ") for c in cells]
@@ -228,8 +245,9 @@ def _bare(name: str, rows: list[Row]) -> None:
     if not re.fullmatch(r"[^\W\d][^:]{0,30}", label) or not all(
             p[0] == label and p[2].strip() for p in parts):
         return
-    asked, said = (set(re.findall(r"[^\W_]{3,}", t.lower())) for t in (name, label))
-    if asked & said or all(re.match(r"[$€£¥₹]?\s?\d", p[2]) for p in parts):
+    # "Total downloads" says no more than the column "Downloads". "Price from" does.
+    asked, said = (set(re.findall(r"\w+", t.lower())) for t in (name, label))
+    if asked & said and said - asked <= {"total", "number", "of", "all", "time"}:
         for row in rows:
             if name in row:
                 row[name] = Cell(row[name].value.partition(": ")[2].strip(), row[name].quote)

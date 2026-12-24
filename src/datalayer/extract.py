@@ -430,7 +430,10 @@ def _tables(tree: HTMLParser, base: str) -> list[Group]:
                 groups.append(_facts([(r[0], r[1]) for r in rows], base))
             continue
         tops = 0
-        while tops < min(3, len(rows) - 1) and all(c.tag == "th" for c in rows[tops]):
+        while tops < min(3, len(rows) - 1) and all(c.tag == "th" for c in rows[tops]) and not (
+                # Below the names, one cell over the whole width is a heading between the rows.
+                tops and len({c.mem_id for c in rows[tops]}) == 1
+                and len({c.mem_id for c in rows[tops - 1]}) > 1):
             tops += 1
         tops = tops or int(table.css_first("thead") is not None)
         if not tops or len(rows[0]) < 2:
@@ -547,6 +550,8 @@ class Page:
     # What the page says about its own subject, as groups of one row, the surest first.
     one: list[Group]
     next_url: str | None
+    # How many rows the tables have, for each set of columns. Not all of them are in groups.
+    sizes: Counter[tuple[str, ...]] = field(default_factory=Counter)
 
 
 def _filters(tree: HTMLParser) -> list[Node]:
@@ -603,9 +608,16 @@ def read(html: str, url: str) -> Page:
     facts = _merged(
         [g for g in tables if g.kind == "facts"] + _definition_lists(tree, base), subject)
     tables = [g for g in tables if g.kind == "table"]
+    sizes: Counter[tuple[str, ...]] = Counter()
+    for group in tables:
+        sizes[group.names] += len(group.rows)
+    # The first table and the largest others, in the order of the page.
+    kept = {id(g) for g in tables[:1] + sorted(tables[1:], key=lambda g: -len(g.rows))[:2]}
+    tables = [g for g in tables if id(g) in kept]
     many = [g for _, g in data if len(g.rows) > 1]
-    groups = (many[:2] + tables[:3] + _lists(tree, base))[:MAX_GROUPS]
-    return Page(groups, [Group("facts", [row]) for row in (about_it, facts) if row], next_url)
+    groups = (many[:2] + tables + _lists(tree, base))[:MAX_GROUPS]
+    return Page(groups, [Group("facts", [row]) for row in (about_it, facts) if row], next_url,
+                sizes)
 
 
 def _tokens(text: str) -> set[str]:
