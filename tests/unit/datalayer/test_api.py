@@ -14,6 +14,7 @@ from src.config.settings import get_settings
 from src.datalayer import db, keys, service, webhooks
 from src.datalayer.api import Scope, v1
 from src.models.scraping import ScrapingTier
+from src.scraping.fetcher import stealth_fallback
 
 SPEC = yaml.safe_load((Path(__file__).parents[3] / "openapi.yaml").read_text())
 METHODS = ("get", "post", "put", "patch", "delete")
@@ -38,15 +39,17 @@ def site(monkeypatch):
 
     class Site:
         calls: list[str] = []
+        known: list[dict] = []  # what was already known about the site, for each call
         answer: dict = {}
 
-        async def scrape(self, url, proxy_available=None, **_):
+        async def scrape(self, url, proxy_available=None, **known):
             assert proxy_available is False  # the paid proxy stays out
             Site.calls.append(url)
+            Site.known.append(known)
             await asyncio.sleep(0.05)
             return {"markdown": f"# Acme\n\ntext {len(Site.calls)}",
                     "metadata": {"title": "About Acme"}, "status_code": 200, "blocked": False,
-                    "tier_used": ScrapingTier.LIGHTPANDA.value} | Site.answer
+                    "tier_used": ScrapingTier.LIGHTPANDA.value, "engine": None} | Site.answer
 
     async def allow(url):
         pass
@@ -55,6 +58,79 @@ def site(monkeypatch):
     monkeypatch.setattr(service, "ensure_safe_url", allow)
     monkeypatch.setattr(service, "_slots", None)
     return Site
+
+
+HARD = {"tier_used": ScrapingTier.PLAYWRIGHT.value, "engine": "scrapling"}
+
+
+async def test_a_hard_site_is_remembered_and_forgotten(client, site, pool):
+    async def read(path, **answer):
+        site.answer = answer
+        got = (await client.post("/api/v1/pages/fetch",
+                              json={"url": f"https://hard.example/{path}"})).json()
+        fits("Page", got)
+        return got["source"], site.known[-1]
+
+    straight = {"start": ScrapingTier.PLAYWRIGHT, "engine": "scrapling"}
+    assert await read("1", **HARD) == ("hard", {})
+    assert await read("2", **HARD) == ("hard", {})  # one page could be an accident
+    assert await read("3", **HARD) == ("hard", straight)
+    # Another site knows nothing of it.
+    await client.post("/api/v1/pages/fetch",  json={"url": "https://easy.example/"})
+    assert site.known[-1] == {}
+    # After a week the cheap ways get another chance.
+    await pool.execute("UPDATE site_routes SET learned_at = now() - interval '8 days'")
+    assert await read("4", **HARD) == ("hard", {})
+    assert await read("5", **HARD) == ("hard", straight)
+    # The way that worked is refused: start over.
+    assert (await read("6", **HARD, blocked=True, status_code=403))[1] == straight
+    assert await read("7", **HARD) == ("hard", {})
+    # A plain request is enough again.
+    await read("8", **HARD)
+    assert await read("9") == ("direct", straight)
+    assert await read("10") == ("direct", {})
+
+
+async def test_a_closed_site_is_not_asked_for_minutes_each_time(client, site, pool):
+    async def read(path, **answer):
+        site.answer = answer
+        await client.post("/api/v1/pages/fetch", json={"url": f"https://shut.example/{path}"})
+        return site.known[-1]
+
+    no = {"tier_used": ScrapingTier.PLAYWRIGHT.value, "blocked": True, "status_code": 403}
+    assert [await read(n, **no) for n in range(4)] == [
+        {}, {}, {"engine": "none"}, {"engine": "none"}]
+    await pool.execute("UPDATE site_routes SET learned_at = now() - interval '7 hours'")
+    assert [await read(n, **no) for n in (4, 5)] == [{}, {"engine": "none"}]
+    # It opened up for a plain request.
+    assert [await read(n) for n in (6, 7)] == [{"engine": "none"}, {}]
+
+
+async def test_a_page_that_timed_out_in_our_own_queue_says_nothing_about_its_site(
+        client, site, pool, monkeypatch):
+    waited = 0.0
+
+    async def scrape(self, url, **known):
+        stealth_fallback._queue.get().seconds = waited
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(site, "scrape", scrape)
+    monkeypatch.setattr(service, "FETCH_SECONDS", 0.05)
+    for waited in (60.0, 0.0):
+        for n in range(2):
+            got = await client.post("/api/v1/pages/fetch",
+                                    json={"url": f"https://busy.example/{waited}/{n}"})
+            assert got.json()["problem"] == "timeout"
+        closed = await pool.fetchval("SELECT count(*) FROM site_routes WHERE how = 'closed'")
+        assert closed == (waited == 0)
+
+
+async def test_a_page_in_a_browser_starts_there_next_time(client, site):
+    site.answer = {"tier_used": ScrapingTier.PLAYWRIGHT.value}
+    for n in range(3):
+        await client.post("/api/v1/pages/fetch",
+                       json={"url": f"https://app.example/{n}"})
+    assert site.known == [{}, {}, {"start": ScrapingTier.PLAYWRIGHT, "engine": None}]
 
 
 @pytest.fixture

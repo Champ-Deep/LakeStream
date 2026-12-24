@@ -25,6 +25,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
+from playwright.async_api import Error as PlaywrightError
 
 from src.scraping.fetcher.lake_lightpanda_fetcher import LakeLightPandaFetcher
 from src.services import job_boards, ssl_intel
@@ -81,6 +82,11 @@ class _Site(BaseHTTPRequestHandler):
             return self._send(302, "", location=self.inside)
         if self.path == "/to-inside-name":
             return self._send(302, "", location=self.inside.replace("127.0.0.1", "inside.test"))
+        if self.path == "/to-inside-localhost":
+            return self._send(302, "", location=self.inside.replace("127.0.0.1", "localhost"))
+        if self.path == "/embeds-inside":
+            local = self.inside.replace("127.0.0.1", "localhost")
+            return self._send(200, f'<iframe src="{self.inside}"></iframe><img src="{local}">')
         return self._send(200, SECRET if self.server.secret else f"public page {self.path} " * 20)
 
     def _send(self, status, body, location=None):
@@ -295,7 +301,7 @@ def test_every_outbound_client_goes_through_the_guard():
                 continue
             name = ast.unparse(node.func)
             opens = name in ("httpx.AsyncClient", "httpx.Client", "httpx.get", "httpx.post",
-                             "httpx.request", "httpx.stream", "InvisiblePlaywright",
+                             "httpx.request", "httpx.stream", "AsyncCamoucat",
                              "socket.create_connection", "asyncio.open_connection",
                              "urllib.request.urlopen", "requests.get", "requests.post",
                              ) or name.endswith((".launch", ".launch_persistent_context"))
@@ -321,6 +327,32 @@ async def test_stealth_rescue_is_given_the_guard(monkeypatch):
     settings = SimpleNamespace(playwright_stealth_engines="scrapling")
     await stealth_fallback.rescue("http://8.8.8.8/", settings)
     assert seen["proxy"] == egress.guard_browser_proxy()
+
+
+def _camoucat_missing() -> bool:
+    try:
+        from camoucat.pkgman import launch_path
+
+        return not (os.environ.get("CAMOUCAT_BROWSER_PATH") or launch_path())
+    except Exception:
+        return True
+
+
+@pytest.mark.skipif(_camoucat_missing(), reason="the camoucat browser is not installed")
+@pytest.mark.parametrize("path", ["/to-inside", "/to-inside-localhost", "/embeds-inside"])
+async def test_the_stealth_firefox_cannot_reach_this_machine(network, path):
+    """Firefox leaves its proxy out for addresses on the same machine by default."""
+    from src.scraping.fetcher import stealth_fallback
+
+    base, inside = network
+    try:
+        got = await stealth_fallback._camoucat(
+            base + path, timeout_ms=60_000, headless=True, proxy=egress.guard_browser_proxy(),
+            screenshot=False, max_wait_s=0)
+        assert "SECRET" not in got.html
+    except PlaywrightError as e:  # Firefox shows its own error page for a refused address
+        assert "NS_ERROR" in str(e)
+    assert inside.connections == 0
 
 
 def _tls_site(ip, tmp_path):

@@ -284,6 +284,7 @@ async def _fetch_with(monkeypatch, url: str, *, block: bool, screenshot: bool = 
 
 
 @needs_chromium
+@pytest.mark.usefixtures("local_pages")
 async def test_structured_extractors_get_the_full_dom_with_blocking_on(monkeypatch, sites):
     first, tracker = sites
     url = f"http://127.0.0.1:{first.port}/pricing"
@@ -322,6 +323,7 @@ async def test_structured_extractors_get_the_full_dom_with_blocking_on(monkeypat
 
 
 @needs_chromium
+@pytest.mark.usefixtures("local_pages")
 async def test_screenshot_requests_keep_images_but_still_drop_trackers(monkeypatch, sites):
     first, tracker = sites
     url = f"http://127.0.0.1:{first.port}/pricing"

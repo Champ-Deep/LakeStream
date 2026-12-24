@@ -129,10 +129,12 @@ class Settings(BaseSettings):
     playwright_block_resources: bool = True
     # When a page refuses the normal browser (403/429/503, "Access Denied",
     # "Just a moment...", captcha), retry it with stronger stealth browsers before
-    # giving up. Engines, in order: invisible_firefox, scrapling. See
+    # giving up. Engines, in order: camoucat, scrapling. See
     # src/scraping/fetcher/stealth_fallback.py.
     playwright_stealth_fallback: bool = True
-    playwright_stealth_engines: str = "invisible_firefox,scrapling"
+    playwright_stealth_engines: str = "camoucat,scrapling"
+    stealth_max_browsers: int = 2  # each takes close to 1 GB
+    camoucat_browser_path: str = ""  # empty = the browser that `python -m camoucat fetch` installed
     playwright_challenge_wait_s: int = 30  # how long to let a bot-check page clear
     linkedin_session_cookies: str = ""  # Pre-authenticated cookies as JSON
 

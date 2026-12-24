@@ -25,6 +25,7 @@ class FetchResult(BaseModel):
     duration_ms: int
     blocked: bool = False
     captcha_detected: bool = False
+    engine: str | None = None  # the stealth engine that got the page, when one was needed
     content_bytes: bytes | None = None  # Binary content (PDF, DOCX)
     content_type: str = "text/html"
     screenshot_bytes: bytes | None = None  # PNG when capture_screenshot requested
@@ -41,6 +42,8 @@ class FetchOptions(BaseModel):
     wait_for_selector: str | None = None
     headers: dict[str, str] = {}
     proxy_url: str | None = None  # Org-level proxy override from settings UI
+    # Go straight to the stealth engines, this one first (it worked on this site before).
+    engine: str | None = None
     region: str | None = None  # Geo-target: "us", "eu", "asia", etc.
     capture_screenshot: bool = False
     # Scripted browser actions, interpreted by the Playwright fetcher (Phase 3).

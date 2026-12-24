@@ -11,17 +11,19 @@ import httpx
 import structlog
 
 from src.config.settings import get_settings
-from src.datalayer import spend
+from src.datalayer import site_routes, spend
 from src.datalayer.cache import cached
 from src.datalayer.db import get_pool
 from src.datalayer.errors import ApiError
 from src.datalayer.health import count_call
 from src.models.scraping import ScrapingTier
+from src.scraping.fetcher import stealth_fallback
 from src.utils.egress import ResolveError, UnsafeURLError, ensure_safe_url
 
 log = structlog.get_logger()
 
 FETCH_SECONDS = 120
+QUEUE_SECONDS = 5  # a page that waited longer than this for a browser timed out because of us
 MAX_TEXT = 200_000
 
 # How a page was read, in words a caller can use.
@@ -54,18 +56,36 @@ def normalise_url(url: str) -> str:
                        parts.query, ""))
 
 
+async def _learn_refusal(host: str, known: dict[str, Any]) -> None:
+    """The way that used to work does not any more, or no way does."""
+    if known.get("start"):
+        await site_routes.forget(host)
+    else:
+        await site_routes.learn(host, site_routes.CLOSED)
+
+
 async def _read_page(url: str) -> dict[str, Any]:
-    """Fetch a page the free ways, plain HTTP and then a browser. Never the paid proxy."""
+    """Fetch a page the free ways, cheapest first. Never the paid proxy."""
     from src.services.scraper import ScraperService
 
     nothing = {"title": None, "text": None, "status_code": None, "source": None}
+    host = urlsplit(url).netloc
+    known = await site_routes.start_for(host)
+    queue = stealth_fallback.watch_queue()
     try:
         async with _fetch_slots(), asyncio.timeout(FETCH_SECONDS):
-            got = await ScraperService().scrape(url, proxy_available=False)
+            got = await ScraperService().scrape(url, proxy_available=False, **known)
     except TimeoutError:
+        if queue.seconds < QUEUE_SECONDS:
+            await _learn_refusal(host, known)
         return nothing | {"problem": "timeout"}
     status = got["status_code"] or None
-    seen = nothing | {"status_code": status, "source": _SOURCES.get(got["tier_used"])}
+    source = "hard" if got["engine"] else _SOURCES.get(got["tier_used"])
+    if got["blocked"] or known and status is None:
+        await _learn_refusal(host, known)
+    elif status not in (None, 404, 410):
+        await site_routes.learn(host, got["engine"] or source)
+    seen = nothing | {"status_code": status, "source": source}
     if status is None:
         return seen | {"problem": "unreachable"}
     if status in (404, 410):
