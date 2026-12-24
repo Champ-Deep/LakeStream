@@ -364,7 +364,8 @@ async def test_a_list_that_says_less_does_not_replace_the_one_row(brain):
     assert values(rows) == [{"Name": NAMES[0], "City": "Pune"}]
 
 
-async def test_every_entry_counts_and_not_one_for_each_section(brain):
+@pytest.mark.parametrize("which", ["", " #2"])
+async def test_every_entry_counts_and_not_one_for_each_section(brain, which):
     """The model picks the sections of a team page, although the cards stand in them."""
     def section(title, *people):
         return f"<section class='team'><h2>{title}</h2><div class='grid'>" + "".join(
@@ -376,7 +377,7 @@ async def test_every_entry_counts_and_not_one_for_each_section(brain):
     part = next(i for i, g in enumerate(page.groups) if len(g.rows) == 3)
     keys = page.groups[part].keys
     brain.answers = [{"part": part, "columns": {
-        n: next(i for i, k in enumerate(keys) if k.endswith(end))
+        n: next(i for i, k in enumerate(keys) if k.endswith(end + which))
         for n, end in (("Name", "h3.name"), ("Role", "p.role"))}}]
     rows, _ = await rows_of(job("Name", "Role"), "s", page, "")
     assert [(r["Name"].value, r["Role"].value) for r in rows] == staff
@@ -463,6 +464,96 @@ async def test_the_history_of_one_thing_does_not_stand_for_its_facts(brain):
     assert len((await rows_of(job(*fact), "s", page("Packages"), text))[0]) == 4
 
 
+def test_tables_with_the_same_columns_are_one():
+    page = read("".join(
+        f"<section><h2>{n}</h2><div><table><thead><tr><td>Service</td><td>Unit</td></tr></thead>"
+        f"<tr><td>{n} small</td><td>hour</td></tr><tr><td>{n} large</td><td>hour</td></tr></table>"
+        "</div></section>" for n in "ABCDE"), URL)
+    rows = page.groups[0].rows
+    assert len(rows) == 10 and rows[9]["Service"].value == "E large"
+    assert rows[9]["heading above the table"].value == "E"
+    assert not any(c.value == "Unit" for g in page.groups for r in g.rows for c in r.values())
+
+
+def test_a_table_with_other_prices_for_the_same_plans_stays_apart():
+    page = read("".join(
+        f"<h2>{when}</h2><table><tr><th>Plan</th><th>Price</th></tr>"
+        f"<tr><td>Basic</td><td>${n}</td></tr><tr><td>Pro</td><td>${n * 2}</td></tr></table>"
+        for when, n in (("Monthly", 9), ("Yearly", 90), ("Until 2024", 5))), URL)
+    assert [[r["Price"].value for r in g.rows] for g in page.groups if g.names] == [
+        ["$9", "$18"], ["$90", "$180"], ["$5", "$10"]]
+
+
+async def test_a_heading_over_a_logo_and_the_name(brain):
+    page = read("<table><tr><th colspan=2>Name</th><th colspan=2>Price</th></tr>" + "".join(
+        f"<tr><td><img src=x></td><td>Coin {i}</td><td></td><td>${i}</td></tr>"
+        for i in range(4)) + "</table>", URL)
+    keys = page.groups[0].keys
+    brain.answers = [{"part": 0, "columns": {"Name": keys.index("Name #2"),
+                                             "Price": keys.index("Price #2")}}]
+    rows, _ = await rows_of(job("Name", "Price"), "s", page, "")
+    assert values(rows)[1] == {"Name": "Coin 1", "Price": "$1"}
+
+
+async def test_the_name_is_never_taken_from_an_empty_column(brain):
+    page = read("<table><tr><th>Plan</th><th>Tier</th><th>Price</th></tr>" + "".join(
+        f"<tr><td></td><td>Tier {i}</td><td>${i}</td></tr>" for i in range(4)) + "</table>", URL)
+    keys = page.groups[0].keys
+    brain.answers = [{"part": 0, "columns": {"Plan": keys.index("Tier"),
+                                             "Price": keys.index("Price")}}]
+    rows, _ = await rows_of(job("Plan", "Price"), "s", page, "")
+    assert values(rows)[1] == {"Plan": "Tier 1", "Price": "$1"}
+
+
+@pytest.mark.parametrize("entry", [
+    "<label class='c'><input type='checkbox'><h3>Extra {} seats</h3><b>$9</b></label>",
+    "<label class='c'><input type='checkbox'>Extra {}, $9 a month</label>",
+    "<div class='c'><input type='checkbox' id='q{}'><label for='q{}'>Can I do Extra {}?</label>"
+    "<div>Yes, this is always possible, on every day.</div></div>"])
+def test_what_a_person_ticks_or_folds_out_is_an_entry(entry):
+    page = read("<main>" + "".join(entry.replace("{}", str(i)) for i in range(4)) + "</main>",
+                URL)
+    said = " ".join(c.value for r in page.groups[0].rows for c in r.values())
+    assert all(f"Extra {i}" in said for i in range(4))
+
+
+def test_filters_beside_a_list_are_no_list():
+    filters = "".join(
+        f"<div class='f'><h3>{n}</h3>" + "".join(
+            f"<label><div><input type='checkbox'></div>{n} choice {i}</label>"
+            f"<input type='checkbox' id='{n}{i}'><label for='{n}{i}'>{n} other {i}</label>"
+            for i in range(4)) + "</div>" for n in ("Platform", "Licence", "Kind", "State"))
+    page = read(f"{filters}<ul>{cards(NAMES)}</ul>", URL)
+    assert not any("choice" in c.value or "other" in c.value
+                   for g in page.groups for r in g.rows for c in r.values())
+    assert len(page.groups[0].rows) == 3
+
+
+async def test_an_empty_column_stays_empty(brain):
+    """The page fills its prices in by script, and the unit is no price."""
+    page = read("<table><tr><th>Service</th><th>Unit price</th><th>Unit</th></tr>" + "".join(
+        f"<tr><td>Service {i}</td><td>{'Free' if i == 1 else '<br>'}</td><td>hour</td></tr>"
+        for i in range(9))
+        + "</table>", URL)
+    brain.answers = [{"part": 0, "columns": {"Name": 0, "Unit price": 1, "Metric": -1}},
+                     {"part": 0, "columns": {"Name": 0, "Metric": 1}}]
+    rows, _ = await rows_of(job("Name", "Unit price", "Metric"), "s", page, "")
+    assert values(rows)[0] == {"Name": "Service 0", "Metric": "hour"}
+    assert values(rows)[1]["Unit price"] == "Free"
+
+
+@pytest.mark.parametrize("line", [
+    '<img src="f.gif" alt="[DIR]"> <a href="3.{}.0/">3.{}.0/</a>    2017-10-04 11:1{}    -   ',
+    '<a href="3.{}.0/">3.{}.0/</a>            04-Oct-2017 11:1{}       12K'])
+def test_a_servers_folder_is_a_table(line):
+    page = read("<h1>Index of /dist</h1><pre><a href='?C=N'>Name</a>  <a href='../'>../</a>\n"
+                + "\n".join(line.format(i, i, i) for i in range(4)) + "</pre>", URL)
+    rows = page.groups[0].rows
+    assert [r["Name"].value for r in rows] == ["3.0.0/", "3.1.0/", "3.2.0/", "3.3.0/"]
+    assert rows[1]["Name @href"].value.endswith("/3.1.0/") and "11:11" in rows[1][
+        "Last modified"].value
+
+
 async def test_a_number_goes_by_the_word_beside_it(brain):
     page = read("<ul>" + "".join(
         f"<li><h3>{n}</h3><a class='s'><div><b>{i}.1k</b></div><div class='l'>likes</div></a>"
@@ -490,13 +581,15 @@ async def test_a_count_of_places_is_not_the_places(brain):
     assert rows[0]["Locations"].value == "Pune, Delhi"
 
 
-async def test_a_card_without_a_price_does_not_get_its_stock(brain):
+@pytest.mark.parametrize("both", [True, False])
+async def test_a_card_without_a_price_does_not_get_its_stock(brain, both):
     def line(kind, value):
         return f"<li class='{kind}'><div class='row'><span class='value'>{value}</span></div></li>"
 
     page = read("<div>" + "".join(
         f"<div class='card'><h3>{n}</h3><ul>{line('price', '$5') if i else ''}"
-        f"{line('stock', '9 left')}</ul></div>" for i, n in enumerate(NAMES)) + "</div>", URL)
+        f"{line('stock', '9 left') if both or not i else ''}</ul></div>"
+        for i, n in enumerate(NAMES)) + "</div>", URL)
     keys = page.groups[0].keys
     brain.answers = [{"part": 0, "columns": {"Name": keys.index("h3"), "Price": next(
         i for i, k in enumerate(keys) if "li.price" in k)}}]

@@ -132,8 +132,8 @@ def _linked(row: Row, own: list[str], page: Page) -> Row:
             re.search(rf"(?<!\w){re.escape(v)}(?!\w)", words) for v in said)
 
     found = {c.value: c for g in page.groups for beside in g.rows for k, c in beside.items()
-             if " @href" in k and (words := beside.get(k.replace(" @href", "")))
-             and tells(words.value)} if own and said else {}
+             if " @href" in k and (at := k.replace(" @href", "")) in beside
+             and tells(_whole(at, beside).value)} if own and said else {}
     return row | dict.fromkeys(own, next(iter(found.values()))) if len(found) == 1 else row
 
 
@@ -175,18 +175,36 @@ def _belongs(row: Row, many: list[Row], page: Page) -> bool:
     return any(all(agree(c.value, r[n].value) for n, c in row.items() if n in r) for r in many)
 
 
+def _mostly_empty(names: list[str], group: Group) -> dict[str, str]:
+    """Columns that the table has under the asked name, but with a value in few rows or none.
+
+    One heading can stand over two columns, a logo and the name. Then the second has the values.
+    The first of ``names`` is what a row is about, so it is never left empty.
+    """
+    has = {_word(c): c for c in group.names
+           if c not in group.keys and not any(k.startswith(f"{c} #") for k in group.keys)}
+    return {n: has[_word(n)] for n in names[1:] if _word(n) in has}
+
+
 def _places(group: Group, key: str) -> list[str]:
     """Where a group has the values of ``key``: there, and in the same two inner elements when
     a wrapper around them differs, such as for an entry with fewer pictures.
 
     When both stand in one entry, the wrapper tells them apart, such as a price from a stock.
+    So does a value of another sort.
     """
+    def sorts(key: str) -> set[str]:
+        return {"amount" if re.search(r"[$€£¥₹]\s?\d|\d\s?[$€£¥₹]", r[key].value) else
+                "number" if re.search(r"\d", r[key].value) else "words"
+                for r in group.rows if key in r}
+
     inner = key.split(" > ")[-2:]
     if len(inner) < 2 or not all("." in part for part in inner):
         return [key]
     seen = dict.fromkeys(k for r in group.rows for k in r)  # group.keys leaves out rare ones
     return [key] + [k for k in seen if k != key and k.split(" > ")[-2:] == inner
-                    and not any(key in r and k in r for r in group.rows)]
+                    and not any(key in r and k in r for r in group.rows)
+                    and sorts(k) <= sorts(key)]
 
 
 def _take(group: Group, picked: dict[str, str], names: list[str]) -> list[Row]:
@@ -213,8 +231,10 @@ def _fullest(picked: dict[str, str], group: Group, page: Page,
 
     best, known = (picked, group), entries(picked, group)
     for other in page.groups:
-        # The same key, seen from the entry or from the section around it.
-        keys = {n: k for n, key in picked.items() for k in other.keys
+        # The same key, seen from the entry or from the section around it. There it can also
+        # be the one of the section's second entry.
+        keys = {n: k for n, at in picked.items() for k in other.keys
+                for key in (at, re.sub(r" #\d+$", "", at))
                 if key == k or key.endswith(f" > {k}")}
         if other.kind == group.kind and len(keys) == len(picked):
             found = entries(keys, other)
@@ -251,7 +271,10 @@ async def _choose(job: Job, names: list[str], groups: list[Group]) -> tuple[int,
         + "\n".join(lines) + "\n</page>",
         {"type": "object", "additionalProperties": False, "required": ["part", "columns"],
          "properties": {
-             "part": {"type": "integer", "minimum": -1, "maximum": len(groups) - 1},
+             # Shown a single table, a small model likes to say that it is not about the task.
+             # Then it has to look at the columns, and can still say so for each of them.
+             "part": {"type": "integer", "maximum": len(groups) - 1,
+                      "minimum": 0 if len(groups) == 1 and groups[0].kind == "table" else -1},
              "columns": {"type": "object", "additionalProperties": False, "required": names,
                          "properties": {n: number for n in names}}}},
         80 + 30 * len(names))
@@ -407,6 +430,14 @@ async def _many(job: Job, site: str, page: Page, text: str) -> tuple[list[Row], 
         if names[0] not in chosen and names[0] not in picked and first is not page.groups:
             first = page.groups
             part, chosen = await _choose(job, names, first)
+        # The table has this column and left it empty, such as a price that a script fills in.
+        # Then nothing else in the table is its value.
+        if part >= 0 and (own := _mostly_empty(names, first[part])):
+            asked = [n for n in names if n not in own]
+            if own.keys() & chosen.keys() and asked:
+                first, part = [first[part]], 0
+                _, chosen = await _choose(job, asked, first)
+            chosen |= own
         # The name of a key is a better reason than a guess, when both chose the same part.
         if part >= 0 and names[0] in chosen:
             same = first[part] is group
