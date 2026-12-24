@@ -108,11 +108,11 @@
     </div>
     <div id="cy" style="height: 460px; width: 100%;"></div>
     <div id="graph-empty" class="p-8 text-center hidden">
-      <p class="text-stone-500">No link graph yet — run a crawl for this domain.</p>
+      <p class="text-stone-500">No link graph yet. Run a crawl for this domain.</p>
     </div>
   </div>
 
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.30.2/cytoscape.min.js"></script>
+  <script src="/static/vendor/cytoscape.min.js"></script>
   <script>
     (function () {
       // Brand-neutral, colorblind-safe palette keyed by data_type.
@@ -216,7 +216,7 @@
         <div class="min-w-0">
           <p class="font-medium text-charcoal dark:text-gray-100 truncate">{{ change.url }}</p>
           <p class="text-sm text-stone-400 font-mono">
-            {{ change.old_hash[:8] if change.old_hash else '—' }} → {{ change.new_hash[:8] }}
+            {{ change.old_hash[:8] if change.old_hash else 'new' }} → {{ change.new_hash[:8] }}
           </p>
         </div>
         <span class="text-sm text-stone-400 whitespace-nowrap">{{ change.changed_at | timeago }}</span>

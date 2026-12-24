@@ -1,18 +1,18 @@
 {% extends "base.html" %}
-{% block title %}Users — LakeStream{% endblock %}
+{% block title %}Users - LakeStream{% endblock %}
 
 {% block content %}
 <div x-data="{ showCreateModal: false, editUser: null }">
 
   <!-- Header -->
-  <div class="flex items-center justify-between mb-8">
+  <div class="flex flex-wrap items-center justify-between gap-4 mb-8">
     <div>
       <h1 class="text-2xl font-extrabold text-navy dark:text-gray-100">User Management</h1>
       <p class="text-sm text-slate-500 dark:text-gray-400 mt-1">Create and manage user accounts</p>
     </div>
     <button
       @click="showCreateModal = true"
-      class="brand-gradient text-white px-5 py-2.5 rounded-xl font-bold shadow-lg hover:shadow-xl transition-all text-sm flex items-center gap-2"
+      class="brand-gradient text-white px-5 py-2.5 rounded-lg font-medium transition-all text-sm flex items-center gap-2"
     >
       <i data-lucide="user-plus" class="w-4 h-4"></i>
       Create User
@@ -205,7 +205,7 @@
 
           <button
             type="submit"
-            class="w-full brand-gradient text-white py-3 rounded-xl font-bold shadow-lg hover:shadow-xl transition-all text-sm flex items-center justify-center gap-2 mt-6"
+            class="w-full brand-gradient text-white py-3 rounded-lg font-medium transition-all text-sm flex items-center justify-center gap-2 mt-6"
           >
             <i data-lucide="save" class="w-4 h-4"></i>
             Save Changes
@@ -286,7 +286,7 @@
 
           <button
             type="submit"
-            class="w-full brand-gradient text-white py-3 rounded-xl font-bold shadow-lg hover:shadow-xl transition-all text-sm flex items-center justify-center gap-2 mt-6"
+            class="w-full brand-gradient text-white py-3 rounded-lg font-medium transition-all text-sm flex items-center justify-center gap-2 mt-6"
           >
             <i data-lucide="user-plus" class="w-4 h-4"></i>
             Create User

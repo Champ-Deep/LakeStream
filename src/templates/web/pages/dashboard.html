@@ -11,6 +11,18 @@
     <p class="text-slate-500 dark:text-gray-400 mt-1">Monitor your scraping jobs and extract B2B data</p>
   </div>
 
+  {% if collect_ready %}
+  <form action="/collect" class="card p-6">
+    <h2 class="font-bold text-navy dark:text-gray-100"><label for="collect-task">Collect from the web</label></h2>
+    <p class="text-sm text-slate-500 dark:text-gray-400">Say what you want to know. You get a table with the source of every value.</p>
+    <div class="mt-4 flex flex-col gap-3 sm:flex-row">
+      <input id="collect-task" name="task" required minlength="3" maxlength="2000" autocomplete="off"
+        placeholder="Private hospitals in Pune: name, address and number of beds" class="input input-lg flex-1">
+      <button type="submit" class="btn-primary shrink-0 px-8">Next</button>
+    </div>
+  </form>
+  {% endif %}
+
   <!-- Stats Row -->
   <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
     <div class="card p-6 group hover:shadow-lg">
@@ -64,14 +76,14 @@
         <i data-lucide="zap" class="w-5 h-5 text-green-600"></i>
       </div>
       <div>
-        <h2 class="font-bold text-navy dark:text-gray-100">Quick Start</h2>
-        <p class="text-xs text-slate-400">Enter a URL to start scraping — customize options below</p>
+        <h2 class="font-bold text-navy dark:text-gray-100">Scrape one site</h2>
+        <p class="text-xs text-slate-400">Enter a site to scrape. The options open below it.</p>
       </div>
     </div>
 
     <!-- URL Input + Scrape Button Row -->
     <div class="relative">
-      <div class="flex gap-3">
+      <div class="flex flex-col gap-3 sm:flex-row">
         <input
           type="text"
           x-model="domain"
@@ -86,8 +98,7 @@
         <button
           @click="submit()"
           :disabled="loading || !domain"
-          class="brand-gradient text-white px-8 py-3.5 rounded-full font-bold shadow-lg
-            btn-hover-effect transition-all disabled:opacity-50 flex items-center gap-2 flex-shrink-0"
+          class="brand-gradient text-white px-8 py-3.5 rounded-lg font-medium transition-all disabled:opacity-50 flex items-center justify-center gap-2 flex-shrink-0"
           id="start-scrape-btn"
         >
           <template x-if="!loading">
@@ -215,7 +226,7 @@
                 class="select text-sm flex-1"
                 :class="(!llmAvailable || rawOnly) ? 'opacity-50 cursor-not-allowed' : ''"
               >
-                <option value="off">Off — CSS parsers only (default, free)</option>
+                <option value="off">Off: CSS parsers only (default, free)</option>
                 <option value="fallback" x-bind:disabled="!llmAvailable">CSS + AI (hybrid, higher quality)</option>
                 <option value="only" x-bind:disabled="!llmAvailable">AI only (highest quality, highest cost)</option>
               </select>
@@ -239,15 +250,15 @@
 
   <!-- YouTube Transcript Card -->
   <div class="card p-6" x-data="youtubeTranscript()">
-    <div class="flex items-center justify-between mb-6">
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-6">
       <div class="flex items-center gap-3">
-        <div class="w-10 h-10 bg-red-50 dark:bg-red-900/30 rounded-xl flex items-center justify-center">
+        <div class="w-10 h-10 shrink-0 bg-red-50 dark:bg-red-900/30 rounded-xl flex items-center justify-center">
           <svg class="w-5 h-5 text-red-600" viewBox="0 0 24 24" fill="currentColor">
             <path d="M23.498 6.186a3.016 3.016 0 0 0-2.122-2.136C19.505 3.545 12 3.545 12 3.545s-7.505 0-9.377.505A3.017 3.017 0 0 0 .502 6.186C0 8.07 0 12 0 12s0 3.93.502 5.814a3.016 3.016 0 0 0 2.122 2.136c1.871.505 9.376.505 9.376.505s7.505 0 9.377-.505a3.015 3.015 0 0 0 2.122-2.136C24 15.93 24 12 24 12s0-3.93-.502-5.814zM9.545 15.568V8.432L15.818 12l-6.273 3.568z"/>
           </svg>
         </div>
         <div>
-          <h2 class="font-bold text-navy dark:text-gray-100">YouTube Transcript</h2>
+          <h2 class="font-bold text-navy dark:text-gray-100">YouTube transcript</h2>
           <p class="text-xs text-slate-400">Extract transcripts from any YouTube video instantly</p>
         </div>
       </div>
@@ -269,7 +280,7 @@
     </div>
 
     <!-- URL Input -->
-    <div class="flex gap-3">
+    <div class="flex flex-col gap-3 sm:flex-row">
       <input
         type="text"
         x-model="url"
@@ -281,8 +292,8 @@
       <button
         @click="extract()"
         :disabled="loading || !url"
-        class="bg-red-600 hover:bg-red-700 text-white px-8 py-3.5 rounded-full font-bold shadow-lg
-          transition-all disabled:opacity-50 flex items-center gap-2 flex-shrink-0"
+        class="brand-gradient text-white px-8 py-3.5 rounded-lg font-medium
+          transition-all disabled:opacity-50 flex items-center justify-center gap-2 flex-shrink-0"
       >
         <span x-show="!loading" class="flex items-center gap-2">
           <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -460,7 +471,7 @@
 
   <!-- Help Tip -->
   <div class="brand-gradient-subtle rounded-3xl p-6 flex items-start gap-5">
-    <div class="w-12 h-12 brand-gradient rounded-2xl flex items-center justify-center flex-shrink-0 shadow-lg">
+    <div class="w-10 h-10 bg-navy dark:bg-gray-700 rounded-lg flex items-center justify-center flex-shrink-0">
       <i data-lucide="lightbulb" class="w-6 h-6 text-white"></i>
     </div>
     <div class="flex-1">
@@ -490,7 +501,7 @@
         </button>
 
         <div class="flex items-center gap-3 mb-6">
-          <div class="w-12 h-12 brand-gradient rounded-2xl flex items-center justify-center shadow-lg">
+          <div class="w-10 h-10 bg-navy dark:bg-gray-700 rounded-lg flex items-center justify-center">
             <i data-lucide="cpu" class="w-6 h-6 text-white"></i>
           </div>
           <div>
@@ -577,21 +588,21 @@
               <span class="bg-green-100 text-green-700 text-xs font-bold px-2 py-0.5 rounded mt-0.5">NEW</span>
               <div>
                 <span class="font-medium text-navy">extract_youtube_transcript</span>
-                <span class="text-slate-500"> — Get transcript from any YouTube video</span>
+                <span class="text-slate-500">: get the transcript of any YouTube video</span>
               </div>
             </div>
             <div class="flex items-start gap-2">
               <span class="bg-green-100 text-green-700 text-xs font-bold px-2 py-0.5 rounded mt-0.5">NEW</span>
               <div>
                 <span class="font-medium text-navy">extract_blog_content</span>
-                <span class="text-slate-500"> — Extract content from any web page</span>
+                <span class="text-slate-500">: extract content from any web page</span>
               </div>
             </div>
             <div class="flex items-start gap-2">
               <span class="bg-slate-100 text-slate-500 text-xs font-bold px-2 py-0.5 rounded mt-0.5">CORE</span>
               <div>
                 <span class="font-medium text-navy">submit_scrape_job, get_job_status, get_job_results</span>
-                <span class="text-slate-500"> — Full domain scraping</span>
+                <span class="text-slate-500">: scrape a whole domain</span>
               </div>
             </div>
           </div>

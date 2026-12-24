@@ -13,245 +13,43 @@
     }
   </script>
 
-  <!-- Tailwind CSS (CDN) -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          colors: {
-            // Lake B2B Brand Colors
-            navy: {
-              DEFAULT: '#011A6B',
-              light: '#1a3a8f',
-              dark: '#000d3d'
-            },
-            brand: {
-              yellow: '#FFB703',
-              red: '#E8033A',
-              purple: '#6D08BE'
-            },
-            // Aliases used by auth/help/job pages
-            charcoal: '#011A6B',
-            accent: {
-              DEFAULT: '#E8033A',
-              dark: '#c20230',
-              light: '#fef2f2'
-            },
-            // Neutral palette
-            slate: {
-              DEFAULT: '#64748B',
-              50: '#F8FAFC',
-              100: '#F1F5F9',
-              200: '#E2E8F0',
-              300: '#CBD5E1',
-              400: '#94A3B8',
-              500: '#64748B',
-              600: '#475569'
-            },
-            // Status colors
-            success: '#22C55E',
-            warning: '#F59E0B',
-            error: '#EF4444',
-            running: '#3B82F6'
-          },
-          fontFamily: {
-            sans: ['Montserrat', 'system-ui', '-apple-system', 'sans-serif'],
-            mono: ['JetBrains Mono', 'monospace']
-          },
-          spacing: {
-            '18': '4.5rem',
-            '22': '5.5rem'
-          }
-        }
-      }
-    }
-  </script>
-
-  <!-- Montserrat + JetBrains Mono Fonts -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
-
-  <!-- Lucide Icons -->
-  <script src="https://unpkg.com/lucide@latest"></script>
-
-  <!-- HTMX -->
-  <script src="https://unpkg.com/htmx.org@1.9.10"></script>
+  <!-- Every script, style and font is served from here. ui/build.mjs makes them. -->
+  <script src="/static/vendor/icons.js"></script>
+  <script src="/static/vendor/htmx.min.js"></script>
   <script>
     // Allow HTMX to execute <script> tags in swapped content (required for graph init)
     htmx.config.allowScriptTags = true;
   </script>
 
-  <!-- Alpine.js + plugins (Collapse must load before Alpine core) -->
-  <script defer src="https://unpkg.com/@alpinejs/collapse@3.13.3/dist/cdn.min.js"></script>
-  <script defer src="https://unpkg.com/alpinejs@3.13.3/dist/cdn.min.js"></script>
+  <!-- Alpine.js (Collapse must load before Alpine core) -->
+  <script defer src="/static/vendor/alpine-collapse.min.js"></script>
+  <script defer src="/static/vendor/alpine.min.js"></script>
 
   <!-- vis-network (sitemap graph view). Served locally — no CDN dependency. -->
   <script src="/static/js/vis-network.min.js"></script>
   <link rel="stylesheet" href="/static/css/vis-network.min.css">
 
   <!-- Custom CSS -->
-  <link rel="stylesheet" href="/static/css/app.css?v=4">
+  <link rel="stylesheet" href="/static/css/app.css?v=6">
+  <link rel="stylesheet" href="/static/vendor/tailwind.css?v=3">
 </head>
 
 <body class="bg-slate-50 dark:bg-gray-950 text-navy dark:text-gray-100 font-sans min-h-screen flex flex-col" x-data>
 
   {% if layout != 'auth' %}
-  <!-- Navigation -->
-  <nav class="bg-white dark:bg-gray-900 border-b border-slate-200 dark:border-gray-700 sticky top-0 z-30">
-    <div class="max-w-7xl mx-auto px-6 py-4">
-      <div class="flex items-center justify-between">
-        <!-- Logo -->
-        <a href="/" class="flex items-center gap-3 group">
-          <div class="w-10 h-10 brand-gradient rounded-xl flex items-center justify-center shadow-lg group-hover:shadow-xl transition-shadow">
-            <i data-lucide="globe" class="w-5 h-5 text-white"></i>
-          </div>
-          <div class="flex flex-col">
-            <span class="text-xl font-extrabold tracking-tight">
-              Lake<span class="brand-text-gradient">Stream</span>
-            </span>
-            <span class="text-[9px] uppercase tracking-[0.15em] font-bold text-slate-400">by Lake B2B</span>
-          </div>
-        </a>
-
-        <!-- Navigation Links -->
-        <div class="flex items-center gap-1">
-          <a href="/"
-             class="px-4 py-2 text-sm font-medium rounded-xl transition-all
-               {% if active_page == 'dashboard' %}bg-slate-100 dark:bg-gray-800 text-navy dark:text-gray-100{% else %}text-slate-500 dark:text-gray-400 hover:text-navy dark:hover:text-gray-100 hover:bg-slate-50 dark:hover:bg-gray-800{% endif %}">
-            Dashboard
-          </a>
-          <a href="/jobs"
-             class="px-4 py-2 text-sm font-medium rounded-xl transition-all
-               {% if active_page == 'jobs' %}bg-slate-100 dark:bg-gray-800 text-navy dark:text-gray-100{% else %}text-slate-500 dark:text-gray-400 hover:text-navy dark:hover:text-gray-100 hover:bg-slate-50 dark:hover:bg-gray-800{% endif %}">
-            Jobs
-          </a>
-          <a href="/results"
-             class="px-4 py-2 text-sm font-medium rounded-xl transition-all
-               {% if active_page == 'results' %}bg-slate-100 dark:bg-gray-800 text-navy dark:text-gray-100{% else %}text-slate-500 dark:text-gray-400 hover:text-navy dark:hover:text-gray-100 hover:bg-slate-50 dark:hover:bg-gray-800{% endif %}">
-            Results
-          </a>
-          <a href="/domains"
-             class="px-4 py-2 text-sm font-medium rounded-xl transition-all
-               {% if active_page == 'domains' %}bg-slate-100 dark:bg-gray-800 text-navy dark:text-gray-100{% else %}text-slate-500 dark:text-gray-400 hover:text-navy dark:hover:text-gray-100 hover:bg-slate-50 dark:hover:bg-gray-800{% endif %}">
-            Domains
-          </a>
-<a href="/tech"
-             class="px-4 py-2 text-sm font-medium rounded-xl transition-all
-               {% if active_page == 'tech' %}bg-slate-100 dark:bg-gray-800 text-navy dark:text-gray-100{% else %}text-slate-500 dark:text-gray-400 hover:text-navy dark:hover:text-gray-100 hover:bg-slate-50 dark:hover:bg-gray-800{% endif %}">
-            Tech Lookup
-          </a>
-          <a href="/tech-detect"
-             class="px-4 py-2 text-sm font-medium rounded-xl transition-all
-               {% if active_page == 'tech_detect' %}bg-slate-100 dark:bg-gray-800 text-navy dark:text-gray-100{% else %}text-slate-500 dark:text-gray-400 hover:text-navy dark:hover:text-gray-100 hover:bg-slate-50 dark:hover:bg-gray-800{% endif %}">
-            <span class="flex items-center gap-1">
-              <i data-lucide="scan-search" class="w-4 h-4"></i>
-              Tech Detect
-            </span>
-          </a>
-          <a href="/settings"
-             class="px-4 py-2 text-sm font-medium rounded-xl transition-all
-               {% if active_page == 'settings' %}bg-slate-100 dark:bg-gray-800 text-navy dark:text-gray-100{% else %}text-slate-500 dark:text-gray-400 hover:text-navy dark:hover:text-gray-100 hover:bg-slate-50 dark:hover:bg-gray-800{% endif %}">
-            Settings
-          </a>
-          {% if request.session.get('is_admin') %}
-          <a href="/users"
-             class="px-4 py-2 text-sm font-medium rounded-xl transition-all
-               {% if active_page == 'users' %}bg-slate-100 dark:bg-gray-800 text-navy dark:text-gray-100{% else %}text-slate-500 dark:text-gray-400 hover:text-navy dark:hover:text-gray-100 hover:bg-slate-50 dark:hover:bg-gray-800{% endif %}">
-            <span class="flex items-center gap-1">
-              <i data-lucide="users" class="w-4 h-4"></i>
-              Users
-            </span>
-          </a>
-          {% endif %}
-        </div>
-
-        <!-- User Info + Help + Logout -->
-        <div class="flex items-center gap-3">
-          <div class="flex items-center gap-2 px-3 py-1.5 bg-slate-50 dark:bg-gray-800 rounded-xl">
-            <i data-lucide="user" class="w-4 h-4 text-slate-400"></i>
-            <span class="text-xs font-medium text-slate-600 dark:text-gray-300">{{ request.session.get('email', '') }}</span>
-            {% if request.session.get('is_admin') %}
-            <span class="text-[9px] font-bold uppercase tracking-wide bg-brand-red text-white px-1.5 py-0.5 rounded-md">Admin</span>
-            {% endif %}
-          </div>
-          <a href="/help"
-             class="px-4 py-2 text-sm font-medium rounded-xl border-2 border-slate-200 dark:border-gray-600 hover:border-brand-red transition-colors
-               {% if active_page == 'help' %}border-brand-red text-brand-red{% else %}text-slate-500 dark:text-gray-400{% endif %}">
-            Help
-          </a>
-          <button
-            @click="$store.darkMode.toggle()"
-            class="w-10 h-10 rounded-xl bg-slate-100 dark:bg-gray-800 hover:bg-slate-200 dark:hover:bg-gray-700 flex items-center justify-center transition-colors"
-            title="Toggle dark mode"
-          >
-            <svg x-show="!$store.darkMode.on" class="w-5 h-5 text-slate-500" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/></svg>
-            <svg x-show="$store.darkMode.on" x-cloak class="w-5 h-5 text-yellow-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" stroke-width="2"/><path stroke-linecap="round" stroke-width="2" d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
-          </button>
-          <button
-            @click="$store.guide.start()"
-            class="w-10 h-10 rounded-xl bg-slate-100 dark:bg-gray-800 hover:bg-slate-200 dark:hover:bg-gray-700 flex items-center justify-center transition-colors"
-            title="Start guided tour"
-          >
-            <i data-lucide="help-circle" class="w-5 h-5 text-slate-500 dark:text-gray-400"></i>
-          </button>
-          <div x-data="{ open: false }" class="relative">
-            <button
-              @click="open = !open"
-              class="w-10 h-10 rounded-xl bg-slate-100 dark:bg-gray-800 hover:bg-slate-200 dark:hover:bg-gray-700 flex items-center justify-center transition-colors"
-              title="Account"
-            >
-              <i data-lucide="user" class="w-5 h-5 text-slate-500 dark:text-gray-400"></i>
-            </button>
-            <div
-              x-show="open"
-              @click.away="open = false"
-              x-transition
-              class="absolute right-0 mt-2 w-48 bg-white dark:bg-gray-800 rounded-xl border border-slate-200 dark:border-gray-700 shadow-lg py-2 z-50"
-            >
-              <a
-                href="/account"
-                class="w-full text-left px-4 py-2 text-sm text-slate-600 dark:text-gray-300 hover:bg-slate-50 dark:hover:bg-gray-700 flex items-center gap-2"
-              >
-                <i data-lucide="user-cog" class="w-4 h-4"></i>
-                My Account
-              </a>
-              <div class="border-t border-slate-100 dark:border-gray-700 my-1"></div>
-              <a
-                href="/logout"
-                class="w-full text-left px-4 py-2 text-sm text-slate-600 dark:text-gray-300 hover:bg-slate-50 dark:hover:bg-gray-700 hover:text-error flex items-center gap-2"
-              >
-                <i data-lucide="log-out" class="w-4 h-4"></i>
-                Sign Out
-              </a>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </nav>
+  {% include "partials/nav.html" %}
   {% endif %}
 
   <!-- Main Content -->
-  <main id="main-content" class="flex-1 max-w-7xl mx-auto w-full px-6 py-8">
+  <main id="main-content" tabindex="-1" class="mx-auto w-full max-w-[1600px] flex-1 px-4 py-8 outline-none sm:px-6 lg:px-10">
     {% block content %}{% endblock %}
   </main>
 
   {% if layout != 'auth' %}
-  <!-- Footer -->
-  <footer class="border-t border-slate-200 dark:border-gray-700 bg-white dark:bg-gray-900">
-    <div class="max-w-7xl mx-auto px-6 py-6">
-      <div class="flex items-center justify-between">
-        <div class="flex items-center gap-2">
-          <span class="text-sm font-bold text-navy dark:text-gray-100">Lake<span class="brand-text-gradient">Stream</span></span>
-          <span class="text-xs text-slate-400">v0.1.0</span>
-        </div>
-        <p class="text-xs text-slate-400">
-          Maintained by Champions Group Engineering
-        </p>
-      </div>
+  <footer class="border-t border-slate-200 bg-white dark:border-gray-800 dark:bg-gray-900">
+    <div class="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-x-6 gap-y-1 px-4 py-5 text-xs text-slate-500 dark:text-gray-400 sm:px-6 lg:px-10">
+      <span>LakeStream</span>
+      <span>Champions Group Engineering</span>
     </div>
   </footer>
   {% endif %}
@@ -296,65 +94,8 @@
     </div>
   </div>
 
-  <!-- Guided Tour Overlay -->
-  <template x-if="$store.guide.active">
-    <div class="fixed inset-0 z-40">
-      <!-- Backdrop -->
-      <div class="absolute inset-0 bg-navy/60 backdrop-blur-sm"></div>
-
-      <!-- Tooltip -->
-      <div
-        class="absolute bg-white dark:bg-gray-900 rounded-3xl shadow-2xl p-8 max-w-md z-50 border border-slate-100 dark:border-gray-700"
-        style="top: 50%; left: 50%; transform: translate(-50%, -50%);"
-      >
-        <div class="w-12 h-12 brand-gradient rounded-2xl flex items-center justify-center mb-6">
-          <i data-lucide="sparkles" class="w-6 h-6 text-white"></i>
-        </div>
-
-        <h4 class="text-xl font-bold text-navy mb-2" x-text="$store.guide.steps[$store.guide.step].title"></h4>
-        <p class="text-slate-600 mb-6 leading-relaxed" x-text="$store.guide.steps[$store.guide.step].text"></p>
-
-        <div class="flex items-center justify-between">
-          <button
-            @click="$store.guide.skip()"
-            class="text-sm text-slate-400 hover:text-navy transition-colors"
-          >
-            Skip tour
-          </button>
-
-          <div class="flex items-center gap-3">
-            <button
-              x-show="$store.guide.step > 0"
-              @click="$store.guide.prev()"
-              class="px-4 py-2 text-sm font-medium text-slate-500 hover:text-navy transition-colors"
-            >
-              Back
-            </button>
-            <button
-              @click="$store.guide.next()"
-              class="brand-gradient text-white px-6 py-2.5 rounded-full font-bold shadow-lg btn-hover-effect transition-all flex items-center gap-2"
-            >
-              <span x-text="$store.guide.step < $store.guide.steps.length - 1 ? 'Next' : 'Get Started'"></span>
-              <i data-lucide="arrow-right" class="w-4 h-4"></i>
-            </button>
-          </div>
-        </div>
-
-        <!-- Step indicators -->
-        <div class="flex items-center justify-center gap-2 mt-6">
-          <template x-for="(step, index) in $store.guide.steps" :key="index">
-            <div
-              :class="index === $store.guide.step ? 'w-6 brand-gradient' : 'w-2 bg-slate-200'"
-              class="h-2 rounded-full transition-all"
-            ></div>
-          </template>
-        </div>
-      </div>
-    </div>
-  </template>
-
   <!-- Custom JS -->
-  <script src="/static/js/app.js?v=5"></script>
+  <script src="/static/js/app.js?v=6"></script>
   <script>
     // Initialize Lucide icons
     lucide.createIcons();

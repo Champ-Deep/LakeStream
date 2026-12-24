@@ -66,81 +66,6 @@ document.addEventListener('alpine:init', () => {
     }
   });
 
-  // Guided tour store
-  Alpine.store('guide', {
-    active: false,
-    step: 0,
-    steps: [
-      {
-        target: '#quick-start-input',
-        title: 'Enter a Website',
-        text: 'Type or paste the URL of the website you want to scrape.'
-      },
-      {
-        target: '#data-type-checkboxes',
-        title: 'Choose Data Types',
-        text: 'Select what information you want to extract. Blog posts and contacts are selected by default.'
-      },
-      {
-        target: '#start-scrape-btn',
-        title: 'Start Scraping',
-        text: 'Click here to begin. We\'ll automatically detect the best approach for the site.'
-      }
-    ],
-
-    start() {
-      this.active = true;
-      this.step = 0;
-      this.highlight();
-    },
-
-    next() {
-      if (this.step < this.steps.length - 1) {
-        this.step++;
-        this.highlight();
-      } else {
-        this.finish();
-      }
-    },
-
-    prev() {
-      if (this.step > 0) {
-        this.step--;
-        this.highlight();
-      }
-    },
-
-    skip() {
-      this.finish();
-    },
-
-    finish() {
-      this.active = false;
-      this.clearHighlight();
-      localStorage.setItem('lakeb2b_tour_completed', 'true');
-    },
-
-    highlight() {
-      this.clearHighlight();
-      const currentStep = this.steps[this.step];
-      const target = document.querySelector(currentStep.target);
-      if (target) {
-        target.classList.add('ring-2', 'ring-accent', 'ring-offset-2');
-        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-    },
-
-    clearHighlight() {
-      document.querySelectorAll('.ring-accent').forEach(el => {
-        el.classList.remove('ring-2', 'ring-accent', 'ring-offset-2');
-      });
-    },
-
-    shouldShow() {
-      return !localStorage.getItem('lakeb2b_tour_completed');
-    }
-  });
-
   // Collapsible component
   Alpine.data('collapsible', (initialOpen = false) => ({
     open: initialOpen,
@@ -1014,13 +939,3 @@ function formatDuration(ms) {
   const remainingSeconds = seconds % 60;
   return minutes + 'm ' + remainingSeconds + 's';
 }
-
-// Check if first visit and show tour
-document.addEventListener('DOMContentLoaded', () => {
-  // Only show tour on dashboard and if not completed
-  if (window.location.pathname === '/' && Alpine.store('guide').shouldShow()) {
-    setTimeout(() => {
-      Alpine.store('guide').start();
-    }, 1000);
-  }
-});

@@ -14,7 +14,7 @@
   <div>
     <h1 class="text-2xl font-bold text-navy dark:text-gray-100">Tech Detect</h1>
     <p class="text-sm text-slate-500 dark:text-gray-400 mt-1">
-      Identify the technology stack behind any site — one URL, or a whole CSV.
+      Identify the technology stack behind one site, or a whole CSV of them.
     </p>
   </div>
 
@@ -29,8 +29,7 @@
                placeholder="example.com or https://example.com/pricing"
                class="input input-lg flex-1">
         <button @click="runSingle()" :disabled="busy || !singleUrl.trim()"
-                class="brand-gradient text-white px-6 py-3.5 rounded-full font-bold shadow-lg
-                       btn-hover-effect transition-all disabled:opacity-50 flex items-center gap-2 flex-shrink-0">
+                class="brand-gradient text-white px-6 py-3.5 rounded-lg font-medium transition-all disabled:opacity-50 flex items-center gap-2 flex-shrink-0">
           <template x-if="!busy">
             <span class="flex items-center gap-2">
               <i data-lucide="scan-search" class="w-5 h-5"></i> Detect
@@ -190,7 +189,7 @@
               </td>
               <td class="py-2 pr-3">
                 <template x-if="!Object.keys(shown(row)).length">
-                  <span class="text-xs text-slate-400">—</span>
+                  <span class="text-xs text-slate-400">none</span>
                 </template>
                 <div class="flex flex-wrap gap-1">
                   <template x-for="(names, cat) in shown(row)" :key="cat">
@@ -221,7 +220,7 @@
                   Retried through a headless browser and still blocked.
                 </div>
                 <div x-show="row.truncated" x-cloak class="text-xs text-warning mb-2">
-                  Page HTML was larger than 3 MB and was truncated — this list may be incomplete.
+                  Page HTML was larger than 3 MB and was cut short. This list may be incomplete.
                 </div>
 
                 <template x-if="row.status !== 'ok'">
@@ -232,7 +231,7 @@
 
                 <template x-if="row.status === 'ok' && !row.detections.length">
                   <div class="text-sm text-slate-500">
-                    Fetched successfully — no known technologies matched.
+                    Fetched successfully. No known technologies matched.
                   </div>
                 </template>
 

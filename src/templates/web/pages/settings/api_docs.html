@@ -70,7 +70,7 @@
       <div class="space-y-4 mb-10" id="scrape-execute">
         <div class="flex items-center gap-3">
           <span class="bg-green-100 text-green-700 text-xs font-bold px-3 py-1 rounded-lg">POST</span>
-          <code class="text-sm font-mono text-navy font-bold">/api/scrape/execute</code>
+          <code class="min-w-0 break-all text-sm font-mono text-navy font-bold">/api/scrape/execute</code>
         </div>
         <p class="text-sm text-slate-600">Start a new domain scrape job. The job is enqueued and processed asynchronously by the worker pool.</p>
 
@@ -96,13 +96,13 @@
               </div>
             </div>
             <div class="text-xs text-slate-500 space-y-1">
-              <p><code class="bg-slate-100 px-1 rounded">domain</code> <span class="text-red-500">required</span> — Website domain to scrape</p>
-              <p><code class="bg-slate-100 px-1 rounded">data_types</code> — Array of types to extract: blog_url, article, contact, tech_stack, resource, pricing</p>
-              <p><code class="bg-slate-100 px-1 rounded">max_pages</code> — Max pages to crawl (1-500, default: 100)</p>
-              <p><code class="bg-slate-100 px-1 rounded">template_id</code> — Template to use: auto, wordpress, hubspot, webflow, generic, directory</p>
-              <p><code class="bg-slate-100 px-1 rounded">tier</code> — Scraping tier: null (auto), "playwright", or "playwright_proxy"</p>
-              <p><code class="bg-slate-100 px-1 rounded">priority</code> — Job priority (1=low, 5=normal, 10=high)</p>
-              <p><code class="bg-slate-100 px-1 rounded">raw_only</code> — If true, save raw HTML only without extraction</p>
+              <p><code class="break-words bg-slate-100 px-1 rounded">domain</code> <span class="text-red-500">required</span>: Website domain to scrape</p>
+              <p><code class="break-words bg-slate-100 px-1 rounded">data_types</code>: Array of types to extract: blog_url, article, contact, tech_stack, resource, pricing</p>
+              <p><code class="break-words bg-slate-100 px-1 rounded">max_pages</code>: Max pages to crawl (1-500, default: 100)</p>
+              <p><code class="break-words bg-slate-100 px-1 rounded">template_id</code>: Template to use: auto, wordpress, hubspot, webflow, generic, directory</p>
+              <p><code class="break-words bg-slate-100 px-1 rounded">tier</code>: Scraping tier: null (auto), "playwright", or "playwright_proxy"</p>
+              <p><code class="break-words bg-slate-100 px-1 rounded">priority</code>: Job priority (1=low, 5=normal, 10=high)</p>
+              <p><code class="break-words bg-slate-100 px-1 rounded">raw_only</code>: If true, save raw HTML only without extraction</p>
             </div>
             <div>
               <label class="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">Response (202)</label>
@@ -124,7 +124,7 @@
       <div class="space-y-4 mb-10" id="scrape-status">
         <div class="flex items-center gap-3">
           <span class="bg-blue-100 text-blue-700 text-xs font-bold px-3 py-1 rounded-lg">GET</span>
-          <code class="text-sm font-mono text-navy font-bold">/api/scrape/status/{'{'}job_id{'}'}</code>
+          <code class="min-w-0 break-all text-sm font-mono text-navy font-bold">/api/scrape/status/{'{'}job_id{'}'}</code>
         </div>
         <p class="text-sm text-slate-600">Check the status of a scrape job. Poll this endpoint until status is "completed" or "failed".</p>
 
@@ -153,9 +153,9 @@
               </div>
             </div>
             <div class="text-xs text-slate-500 space-y-1">
-              <p><code class="bg-slate-100 px-1 rounded">status</code> — pending, running, completed, failed</p>
-              <p><code class="bg-slate-100 px-1 rounded">strategy_used</code> — The scraping tier that was used</p>
-              <p><code class="bg-slate-100 px-1 rounded">data_count</code> — Number of extracted data records</p>
+              <p><code class="break-words bg-slate-100 px-1 rounded">status</code>: pending, running, completed, failed</p>
+              <p><code class="break-words bg-slate-100 px-1 rounded">strategy_used</code>: The scraping tier that was used</p>
+              <p><code class="break-words bg-slate-100 px-1 rounded">data_count</code>: Number of extracted data records</p>
             </div>
           </div>
         </div>
@@ -167,7 +167,7 @@
       <div class="space-y-4" id="youtube-transcript">
         <div class="flex items-center gap-3">
           <span class="bg-green-100 text-green-700 text-xs font-bold px-3 py-1 rounded-lg">POST</span>
-          <code class="text-sm font-mono text-navy font-bold">/api/scrape/youtube-transcript</code>
+          <code class="min-w-0 break-all text-sm font-mono text-navy font-bold">/api/scrape/youtube-transcript</code>
           <span class="bg-green-100 text-green-700 text-xs font-bold px-2 py-0.5 rounded">NEW</span>
         </div>
         <p class="text-sm text-slate-600">Extract transcript from a YouTube video. Returns immediately (no job queue). Works with auto-generated and manual captions.</p>
@@ -190,9 +190,9 @@
               </div>
             </div>
             <div class="text-xs text-slate-500 space-y-1">
-              <p><code class="bg-slate-100 px-1 rounded">url</code> <span class="text-red-500">required</span> — YouTube video URL (watch, youtu.be, or embed format)</p>
-              <p><code class="bg-slate-100 px-1 rounded">include_timestamps</code> — Include timestamped segments array (default: true)</p>
-              <p><code class="bg-slate-100 px-1 rounded">languages</code> — Preferred transcript languages in priority order (default: ["en"])</p>
+              <p><code class="break-words bg-slate-100 px-1 rounded">url</code> <span class="text-red-500">required</span>: YouTube video URL (watch, youtu.be, or embed format)</p>
+              <p><code class="break-words bg-slate-100 px-1 rounded">include_timestamps</code>: Include timestamped segments array (default: true)</p>
+              <p><code class="break-words bg-slate-100 px-1 rounded">languages</code>: Preferred transcript languages in priority order (default: ["en"])</p>
             </div>
             <div>
               <label class="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">Response (200)</label>
@@ -244,7 +244,7 @@
       <div class="space-y-4 mb-10">
         <div class="flex items-center gap-3">
           <span class="bg-blue-100 text-blue-700 text-xs font-bold px-3 py-1 rounded-lg">GET</span>
-          <code class="text-sm font-mono text-navy font-bold">/api/export/csv/{'{'}job_id{'}'}</code>
+          <code class="min-w-0 break-all text-sm font-mono text-navy font-bold">/api/export/csv/{'{'}job_id{'}'}</code>
         </div>
         <p class="text-sm text-slate-600">Download all scraped data from a job as a CSV file. Metadata fields are flattened into columns.</p>
       </div>
@@ -255,7 +255,7 @@
       <div class="space-y-4 mb-10">
         <div class="flex items-center gap-3">
           <span class="bg-blue-100 text-blue-700 text-xs font-bold px-3 py-1 rounded-lg">GET</span>
-          <code class="text-sm font-mono text-navy font-bold">/api/export/csv?domain=example.com</code>
+          <code class="min-w-0 break-all text-sm font-mono text-navy font-bold">/api/export/csv?domain=example.com</code>
         </div>
         <p class="text-sm text-slate-600">Export all scraped data as CSV, optionally filtered by domain. Returns up to 10,000 records.</p>
       </div>
@@ -266,7 +266,7 @@
       <div class="space-y-4 mb-10">
         <div class="flex items-center gap-3">
           <span class="bg-blue-100 text-blue-700 text-xs font-bold px-3 py-1 rounded-lg">GET</span>
-          <code class="text-sm font-mono text-navy font-bold">/api/export/json/{'{'}job_id{'}'}</code>
+          <code class="min-w-0 break-all text-sm font-mono text-navy font-bold">/api/export/json/{'{'}job_id{'}'}</code>
         </div>
         <p class="text-sm text-slate-600">Download all scraped data from a job as JSON with rich metadata. Includes job info and all data records.</p>
 
@@ -305,7 +305,7 @@
       <div class="space-y-4">
         <div class="flex items-center gap-3">
           <span class="bg-green-100 text-green-700 text-xs font-bold px-3 py-1 rounded-lg">POST</span>
-          <code class="text-sm font-mono text-navy font-bold">/api/export/webhook</code>
+          <code class="min-w-0 break-all text-sm font-mono text-navy font-bold">/api/export/webhook</code>
         </div>
         <p class="text-sm text-slate-600">Send scraped data to an external webhook URL. Filter by job_id or domain.</p>
 
@@ -327,7 +327,7 @@
               </div>
             </div>
             <div class="text-xs text-slate-500">
-              <p>Provide either <code class="bg-slate-100 px-1 rounded">job_id</code> or <code class="bg-slate-100 px-1 rounded">domain</code> to filter data.</p>
+              <p>Provide either <code class="break-words bg-slate-100 px-1 rounded">job_id</code> or <code class="break-words bg-slate-100 px-1 rounded">domain</code> to filter data.</p>
             </div>
           </div>
         </div>
@@ -347,7 +347,7 @@
       <div class="space-y-4 mb-10">
         <div class="flex items-center gap-3">
           <span class="bg-green-100 text-green-700 text-xs font-bold px-3 py-1 rounded-lg">POST</span>
-          <code class="text-sm font-mono text-navy font-bold">/api/discover/search</code>
+          <code class="min-w-0 break-all text-sm font-mono text-navy font-bold">/api/discover/search</code>
         </div>
         <p class="text-sm text-slate-600">Submit a search query to discover relevant B2B domains. Uses LakeCurrent search engine. Automatically enqueues scrape jobs for discovered domains.</p>
 
@@ -390,7 +390,7 @@
       <div class="space-y-4">
         <div class="flex items-center gap-3">
           <span class="bg-blue-100 text-blue-700 text-xs font-bold px-3 py-1 rounded-lg">GET</span>
-          <code class="text-sm font-mono text-navy font-bold">/api/discover/status/{'{'}discovery_id{'}'}</code>
+          <code class="min-w-0 break-all text-sm font-mono text-navy font-bold">/api/discover/status/{'{'}discovery_id{'}'}</code>
         </div>
         <p class="text-sm text-slate-600">Check the status of a discovery job including found domains and child scrape jobs.</p>
       </div>
@@ -409,7 +409,7 @@
       <div class="space-y-4 mb-10">
         <div class="flex items-center gap-3">
           <span class="bg-green-100 text-green-700 text-xs font-bold px-3 py-1 rounded-lg">POST</span>
-          <code class="text-sm font-mono text-navy font-bold">/api/webhook/trigger</code>
+          <code class="min-w-0 break-all text-sm font-mono text-navy font-bold">/api/webhook/trigger</code>
         </div>
         <p class="text-sm text-slate-600">Trigger a scrape job via webhook. Designed for n8n integration.</p>
 
@@ -451,7 +451,7 @@
       <div class="space-y-4">
         <div class="flex items-center gap-3">
           <span class="bg-green-100 text-green-700 text-xs font-bold px-3 py-1 rounded-lg">POST</span>
-          <code class="text-sm font-mono text-navy font-bold">/api/webhook/test</code>
+          <code class="min-w-0 break-all text-sm font-mono text-navy font-bold">/api/webhook/test</code>
         </div>
         <p class="text-sm text-slate-600">Test that a webhook URL is reachable by sending a test payload.</p>
 
@@ -496,11 +496,11 @@
       <div class="space-y-4 mb-10">
         <div class="flex items-center gap-3">
           <span class="bg-blue-100 text-blue-700 text-xs font-bold px-3 py-1 rounded-lg">GET</span>
-          <code class="text-sm font-mono text-navy font-bold">/api/domains</code>
+          <code class="min-w-0 break-all text-sm font-mono text-navy font-bold">/api/domains</code>
         </div>
         <p class="text-sm text-slate-600">List all scraped domains with metadata (success rate, block count, cost, last scraped date).</p>
         <div class="text-xs text-slate-500">
-          <p>Query params: <code class="bg-slate-100 px-1 rounded">limit</code> (default 50), <code class="bg-slate-100 px-1 rounded">offset</code>, <code class="bg-slate-100 px-1 rounded">sort_by</code> (last_scraped_at, success_rate)</p>
+          <p>Query params: <code class="break-words bg-slate-100 px-1 rounded">limit</code> (default 50), <code class="break-words bg-slate-100 px-1 rounded">offset</code>, <code class="break-words bg-slate-100 px-1 rounded">sort_by</code> (last_scraped_at, success_rate)</p>
         </div>
       </div>
 
@@ -510,7 +510,7 @@
       <div class="space-y-4 mb-10">
         <div class="flex items-center gap-3">
           <span class="bg-blue-100 text-blue-700 text-xs font-bold px-3 py-1 rounded-lg">GET</span>
-          <code class="text-sm font-mono text-navy font-bold">/api/domains/{'{'}domain{'}'}/stats</code>
+          <code class="min-w-0 break-all text-sm font-mono text-navy font-bold">/api/domains/{'{'}domain{'}'}/stats</code>
         </div>
         <p class="text-sm text-slate-600">Get detailed metadata and stats for a specific domain.</p>
       </div>
@@ -521,7 +521,7 @@
       <div class="space-y-4">
         <div class="flex items-center gap-3">
           <span class="bg-green-100 text-green-700 text-xs font-bold px-3 py-1 rounded-lg">POST</span>
-          <code class="text-sm font-mono text-navy font-bold">/api/tracked/add</code>
+          <code class="min-w-0 break-all text-sm font-mono text-navy font-bold">/api/tracked/add</code>
         </div>
         <p class="text-sm text-slate-600">Add a domain for automated tracking with scheduled re-scraping.</p>
 
@@ -542,7 +542,7 @@
 }</pre>
             </div>
             <div class="text-xs text-slate-500 mt-2">
-              <p><code class="bg-slate-100 px-1 rounded">scrape_frequency</code> — daily, weekly, biweekly, monthly</p>
+              <p><code class="break-words bg-slate-100 px-1 rounded">scrape_frequency</code>: daily, weekly, biweekly, monthly</p>
             </div>
           </div>
         </div>
@@ -598,8 +598,8 @@
             The following endpoints do not require authentication:
           </p>
           <div class="mt-2 space-y-1 text-sm">
-            <p><code class="bg-white px-2 py-0.5 rounded font-mono text-xs">GET /api/health</code> — System health check</p>
-            <p><code class="bg-white px-2 py-0.5 rounded font-mono text-xs">POST /api/scrape/youtube-transcript</code> — YouTube transcript extraction</p>
+            <p><code class="bg-white px-2 py-0.5 rounded font-mono text-xs">GET /api/health</code>: System health check</p>
+            <p><code class="bg-white px-2 py-0.5 rounded font-mono text-xs">POST /api/scrape/youtube-transcript</code>: YouTube transcript extraction</p>
           </div>
         </div>
       </div>
@@ -681,8 +681,8 @@
 }</pre>
               </div>
               <p class="text-xs text-slate-500 mt-2">
-                macOS: <code class="bg-slate-100 px-1 rounded">~/Library/Application Support/Claude/claude_desktop_config.json</code><br>
-                Windows: <code class="bg-slate-100 px-1 rounded">%APPDATA%/Claude/claude_desktop_config.json</code>
+                macOS: <code class="break-words bg-slate-100 px-1 rounded">~/Library/Application Support/Claude/claude_desktop_config.json</code><br>
+                Windows: <code class="break-words bg-slate-100 px-1 rounded">%APPDATA%/Claude/claude_desktop_config.json</code>
               </p>
             </div>
           </div>
