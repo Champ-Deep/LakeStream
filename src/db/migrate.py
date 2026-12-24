@@ -82,8 +82,24 @@ async def _backfill_renamed_migration_bookkeeping(pool: asyncpg.Pool) -> None:
             print(f"Backfilled: {new_name} (from prior {old_name})")
 
 
+# Any fixed number, but not the data layer's own.
+_MIGRATION_LOCK = 7_301_202
+
+
 async def run_migrations() -> None:
+    """Bring the database up to date. One at a time: the server and the worker start together."""
     database_url = get_db_url()
+    waiting = await asyncpg.connect(database_url)
+    try:
+        # A lock that ends with its transaction also works behind a connection pooler.
+        async with waiting.transaction():
+            await waiting.execute("SELECT pg_advisory_xact_lock($1)", _MIGRATION_LOCK)
+            await _migrate(database_url)
+    finally:
+        await waiting.close()
+
+
+async def _migrate(database_url: str) -> None:
     pool = await asyncpg.create_pool(database_url, min_size=1, max_size=3, command_timeout=600)
     assert pool is not None
 

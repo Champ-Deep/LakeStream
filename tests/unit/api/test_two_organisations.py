@@ -35,11 +35,15 @@ def database(postgres):
         await server.execute(command)
         await server.close()
 
+    async def first_start() -> None:
+        # The server and the worker start together, and both set up the empty database.
+        await asyncio.gather(run_migrations(), run_migrations())
+
     with pytest.MonkeyPatch.context() as env:
         env.setenv("DATABASE_URL", url)
         env.delenv("ADMIN_PASSWORD", raising=False)
         asyncio.run(on_server(f"CREATE DATABASE {name}"))
-        asyncio.run(run_migrations())
+        asyncio.run(first_start())
         yield url
     asyncio.run(on_server(f"DROP DATABASE {name} WITH (FORCE)"))
 
