@@ -13,7 +13,8 @@
     <div class="flex flex-wrap gap-2" x-show="data" x-cloak>
       <button type="button" class="btn-secondary" x-show="going()" :disabled="stopping" @click="stop()" x-text="stopping ? 'Stopping' : 'Stop'"></button>
       <a class="btn-secondary" x-show="!going() && data?.status !== 'expired'" :href="`/collect?again=${id}`"><i data-lucide="copy" class="h-4 w-4"></i> Use this plan again</a>
-      <a class="btn-primary" x-show="rows.length" :href="`/api/collections/${id}/export.csv`" download><i data-lucide="download" class="h-4 w-4"></i> Download CSV</a>
+      <a class="btn-secondary" x-show="rows.length" :href="`/api/collections/${id}/export.csv`" download>CSV</a>
+      <a class="btn-primary" x-show="rows.length" :href="`/api/collections/${id}/export.xlsx`" download><i data-lucide="download" class="h-4 w-4"></i> Download for Excel</a>
     </div>
   </div>
 

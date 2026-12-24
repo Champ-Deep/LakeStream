@@ -10,6 +10,7 @@ from src.api.routes.web._shared import (
     _clerk_frontend_api,
     get_templates,
 )
+from src.services import collect
 
 logger = structlog.get_logger()
 router = APIRouter(tags=["web"])
@@ -19,7 +20,7 @@ router = APIRouter(tags=["web"])
 async def login_page(request: Request):
     """Login page. Renders Clerk.js when auth_provider='clerk', else the legacy form."""
     if _auth_user_id(request):
-        return RedirectResponse(url="/", status_code=302)
+        return RedirectResponse(url=collect.first_page(), status_code=302)
     from src.config.settings import get_settings
 
     cfg = get_settings()
@@ -28,6 +29,7 @@ async def login_page(request: Request):
         "pages/login.html",
         {
             "request": request,
+            "first_page": collect.first_page(),
             "error": None,
             "email": None,
             "auth_provider": cfg.auth_provider,
@@ -88,7 +90,7 @@ async def login_submit(
 
     cfg = get_settings()
     token = create_access_token(user.id, user.org_id, user.role, is_admin=user.is_admin)
-    response = RedirectResponse(url="/", status_code=302)
+    response = RedirectResponse(url=collect.first_page(), status_code=302)
     response.set_cookie(
         "access_token",
         token,
