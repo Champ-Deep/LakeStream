@@ -27,13 +27,12 @@ async def add_tracked_domain(
     webhook_url: str | None = None,
     tech_stack_wappalyzer: bool = False,
     tech_stack_llm_fallback: bool = False,
-    org_id: UUID | None = None,
+    org_id: UUID,
+    user_id: UUID | None = None,
 ) -> TrackedDomain:
-    """Insert or update a tracked domain.
+    """Insert or update an organisation's schedule for a domain.
 
-    org_id must be supplied by the caller: defaulting to the "default" org
-    slug here would silently cross tenant boundaries for any caller that
-    forgot to scope.
+    user_id is the person who set it up: the scheduled jobs belong to them.
     """
     if data_types is None:
         data_types = [
@@ -52,9 +51,9 @@ async def add_tracked_domain(
         INSERT INTO tracked_domains
             (domain, data_types, scrape_frequency, max_pages,
              template_id, webhook_url, tech_stack_wappalyzer,
-             tech_stack_llm_fallback, org_id, next_scrape_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-        ON CONFLICT (domain) DO UPDATE SET
+             tech_stack_llm_fallback, org_id, next_scrape_at, user_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        ON CONFLICT (org_id, domain) DO UPDATE SET
             data_types = $2,
             scrape_frequency = $3,
             max_pages = $4,
@@ -62,7 +61,7 @@ async def add_tracked_domain(
             webhook_url = $6,
             tech_stack_wappalyzer = $7,
             tech_stack_llm_fallback = $8,
-            org_id = $9,
+            user_id = $11,
             is_active = true,
             next_scrape_at = $10,
             updated_at = NOW()
@@ -78,6 +77,7 @@ async def add_tracked_domain(
         tech_stack_llm_fallback,
         org_id,
         next_scrape,
+        user_id,
     )
     return TrackedDomain(**dict(row))
 
@@ -102,9 +102,15 @@ async def list_tracked_domains(
     return [TrackedDomain(**dict(row)) for row in rows]
 
 
-async def get_tracked_domain(pool: asyncpg.Pool, domain: str) -> TrackedDomain | None:
-    """Get a single tracked domain."""
-    row = await pool.fetchrow("SELECT * FROM tracked_domains WHERE domain = $1", domain)
+async def get_tracked_domain(
+    pool: asyncpg.Pool, domain: str, *, org_id: UUID,
+) -> TrackedDomain | None:
+    """Get an organisation's active schedule for a domain."""
+    row = await pool.fetchrow(
+        "SELECT * FROM tracked_domains WHERE domain = $1 AND org_id = $2 AND is_active = true",
+        domain,
+        org_id,
+    )
     return TrackedDomain(**dict(row)) if row else None
 
 
@@ -143,15 +149,16 @@ async def get_due_domains(pool: asyncpg.Pool) -> list[TrackedDomain]:
     return [TrackedDomain(**dict(row)) for row in rows]
 
 
-async def mark_scraped(pool: asyncpg.Pool, domain: str) -> None:
+async def mark_scraped(pool: asyncpg.Pool, domain: str, *, org_id: UUID) -> None:
     """Update last/next scrape timestamps after a successful auto-scrape.
 
     Adds random jitter (0–15 min) to prevent thundering herd when many
     domains share the same frequency.
     """
     row = await pool.fetchrow(
-        "SELECT scrape_frequency FROM tracked_domains WHERE domain = $1",
+        "SELECT scrape_frequency FROM tracked_domains WHERE domain = $1 AND org_id = $2",
         domain,
+        org_id,
     )
     if not row:
         return
@@ -164,20 +171,23 @@ async def mark_scraped(pool: asyncpg.Pool, domain: str) -> None:
         "    next_scrape_at = NOW() + $2, "
         "    consecutive_failures = 0, "
         "    updated_at = NOW() "
-        "WHERE domain = $1",
+        "WHERE domain = $1 AND org_id = $3",
         domain,
         delta + jitter,
+        org_id,
     )
 
 
-async def mark_scraped_failed(pool: asyncpg.Pool, domain: str) -> None:
+async def mark_scraped_failed(pool: asyncpg.Pool, domain: str, *, org_id: UUID) -> None:
     """Increment failure counter and push back next_scrape_at with exponential backoff.
 
     Backoff: frequency * 2^failures, capped at 24 hours.
     """
     row = await pool.fetchrow(
-        "SELECT scrape_frequency, consecutive_failures FROM tracked_domains WHERE domain = $1",
+        "SELECT scrape_frequency, consecutive_failures FROM tracked_domains "
+        "WHERE domain = $1 AND org_id = $2",
         domain,
+        org_id,
     )
     if not row:
         return
@@ -191,8 +201,9 @@ async def mark_scraped_failed(pool: asyncpg.Pool, domain: str) -> None:
         "SET next_scrape_at = NOW() + $2, "
         "    consecutive_failures = $3, "
         "    updated_at = NOW() "
-        "WHERE domain = $1",
+        "WHERE domain = $1 AND org_id = $4",
         domain,
         backoff + jitter,
         failures,
+        org_id,
     )

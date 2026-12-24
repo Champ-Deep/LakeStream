@@ -115,7 +115,9 @@ async def trigger_scrape(request: WebhookTriggerRequest, user: dict = Depends(ge
 
     # Create the job
     pool = await get_pool()
-    job = await create_job(pool, job_input)
+    job = await create_job(
+        pool, job_input, org_id=UUID(user["org_id"]), user_id=UUID(user["user_id"]),
+    )
 
     # Enqueue the job to arq worker
     try:
@@ -271,6 +273,7 @@ async def webhook_callback(
         title=callback_title,
         metadata=metadata,
         org_id=row["org_id"],
+        user_id=row["user_id"],
     )
 
     log.info(

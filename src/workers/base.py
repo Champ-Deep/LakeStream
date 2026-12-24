@@ -98,6 +98,7 @@ class BaseWorker(ABC):
         options = options or FetchOptions()
         if self.proxy_url:
             options.proxy_url = self.proxy_url
+        options.session_owner = self.org_id
         if self.region:
             options.region = self.region
         if self.capture_screenshot:

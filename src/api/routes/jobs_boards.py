@@ -13,9 +13,11 @@ from __future__ import annotations
 
 from uuid import UUID, uuid4
 
+import asyncpg
 from fastapi import APIRouter, Request
 
 from src.api.middleware.auth import require_org
+from src.db.pool import get_pool
 from src.services.job_boards import (
     ATS_PROVIDERS,
     fetch_board,
@@ -27,26 +29,26 @@ from src.services.job_boards import (
 )
 
 
-def _persist_ctx(request: Request, body: dict):
-    """(pool, org_id, job_id) when persistence is requested and available.
+def _owner(request: Request) -> tuple[UUID, UUID | None]:
+    """The signed-in caller, who owns what is saved. Never taken from the body."""
+    org_id, user_id, _ = require_org(request)
+    return UUID(org_id), UUID(user_id) if user_id else None
 
-    Returns (None, None, None) when the caller did not ask to persist or the DB
-    pool is not on app state — the fetch still succeeds and simply writes
-    nothing, so a read-only deployment is unaffected.
-    """
-    if not body.get("persist"):
-        return None, None, None
-    pool = getattr(request.app.state, "pool", None) or getattr(
-        request.app.state, "db_pool", None
+
+async def _new_run(
+    pool: asyncpg.Pool, *, domain: str, pages: int, org_id: UUID, user_id: UUID | None,
+) -> UUID:
+    """A finished job that the saved postings belong to, as for ingested data."""
+    job_id = uuid4()
+    await pool.execute(
+        """INSERT INTO scrape_jobs
+           (id, domain, template_id, status, strategy_used,
+            pages_scraped, org_id, user_id, completed_at)
+           VALUES ($1, $2, 'job_board', 'completed', 'job_board', $3, $4, $5, NOW())""",
+        job_id, domain, pages, org_id, user_id,
     )
-    if pool is None:
-        return None, None, None
-    raw_org = body.get("org_id")
-    org_id = UUID(str(raw_org)) if raw_org else None
-    # * Each fetch is its own provenance group. scraped_data upserts on
-    # * (domain, url, data_type), so a fresh job_id per call does not duplicate
-    # * rows — it records which run last touched them.
-    return pool, org_id, uuid4()
+    return job_id
+
 
 router = APIRouter(prefix="/jobs")
 
@@ -61,7 +63,7 @@ async def get_board(request: Request):
     Body: {domain: str} to auto-discover the board, or
           {provider: "greenhouse"|"lever"|"ashby", token: str} to skip discovery.
     """
-    require_org(request)
+    org_id, user_id = _owner(request)
     body = await request.json()
     provider = (body.get("provider") or "").strip().lower()
     token = (body.get("token") or "").strip()
@@ -87,11 +89,14 @@ async def get_board(request: Request):
         }
 
     persisted = 0
-    pool, org_id, job_id = _persist_ctx(request, body)
-    if pool is not None:
+    if body.get("persist") and result.postings:
+        pool = await get_pool()
+        company = domain or result.board_token
+        job_id = await _new_run(
+            pool, domain=company, pages=1, org_id=org_id, user_id=user_id,
+        )
         persisted = await persist_postings(
-            pool, result, domain=domain or result.board_token,
-            job_id=job_id, org_id=org_id,
+            pool, result, domain=company, job_id=job_id, org_id=org_id, user_id=user_id,
         )
 
     return {
@@ -112,7 +117,7 @@ async def get_boards_batch(request: Request):
     Body: {domains: [str], concurrency?: int}
     Returns per-domain results; a failure on one domain never fails the batch.
     """
-    require_org(request)
+    org_id, user_id = _owner(request)
     body = await request.json()
     domains = body.get("domains") or []
     if not isinstance(domains, list) or not domains:
@@ -141,11 +146,18 @@ async def get_boards_batch(request: Request):
             payload[domain] = {"success": False, "error": result.error}
 
     persisted = 0
-    pool, org_id, job_id = _persist_ctx(request, body)
-    if pool is not None:
-        persisted = await persist_board_results(
-            pool, results, job_id=job_id, org_id=org_id
-        )
+    if body.get("persist"):
+        pool = await get_pool()
+        # One run per company, so that each shows under its own domain.
+        for company, result in results.items():
+            if result.error or not result.postings:
+                continue
+            job_id = await _new_run(
+                pool, domain=company, pages=1, org_id=org_id, user_id=user_id,
+            )
+            persisted += await persist_board_results(
+                pool, {company: result}, job_id=job_id, org_id=org_id, user_id=user_id,
+            )
 
     found = sum(1 for r in payload.values() if r.get("success"))
     return {

@@ -123,7 +123,7 @@ async function handleCookieExport({ domain }) {
     const cookies = await chrome.cookies.getAll({ domain });
 
     // Send cookies to server for session creation
-    const res = await fetch(`${config.serverUrl}/api/auth/session-cookies`, {
+    const res = await fetch(`${config.serverUrl}/api/scrape/session-cookies`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

@@ -7,6 +7,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
 from src.api.routes.web._shared import (
+    _get_org_filter,
     _get_user_filter,
     _require_login,
     get_templates,
@@ -178,6 +179,7 @@ async def results_browse(
     download_qs = f"?{'&'.join(download_params)}" if download_params else ""
 
     return get_templates().TemplateResponse(
+        request,
         "pages/results/browse.html",
         {
             "request": request,
@@ -206,7 +208,9 @@ async def domains_list(request: Request, sort_by: str = "last_scraped_at"):
     from src.db.queries.domains import list_domains
 
     pool = await get_pool()
-    domains = await list_domains(pool, limit=50, sort_by=sort_by)
+    domains = await list_domains(
+        pool, limit=50, sort_by=sort_by, user_id=_get_user_filter(request),
+    )
 
     # Fetch tracked domains for badges and the tracked sites section
     tracked_domains: list = []
@@ -214,12 +218,13 @@ async def domains_list(request: Request, sort_by: str = "last_scraped_at"):
     try:
         from src.db.queries.tracked_domains import list_tracked_domains
 
-        tracked_domains = await list_tracked_domains(pool)
+        tracked_domains = await list_tracked_domains(pool, org_id=_get_org_filter(request))
         tracked_set = {td.domain for td in tracked_domains}
     except Exception:
         pass  # tracked_domains table may not exist yet
 
     return get_templates().TemplateResponse(
+        request,
         "pages/domains/list.html",
         {
             "request": request,
@@ -244,7 +249,7 @@ async def domain_detail(request: Request, domain: str):
 
     pool = await get_pool()
     user_filter = _get_user_filter(request)
-    domain_meta = await get_domain_metadata(pool, domain)
+    domain_meta = await get_domain_metadata(pool, domain, user_id=user_filter)
     jobs = await list_jobs(pool, domain=domain, user_id=user_filter, limit=10)
 
     # Get data type breakdown (scoped to user)
@@ -282,6 +287,7 @@ async def domain_detail(request: Request, domain: str):
     ]
 
     return get_templates().TemplateResponse(
+        request,
         "pages/domains/detail.html",
         {
             "request": request,

@@ -272,8 +272,8 @@ def parse_url_csv(file_content: bytes, filename: str = "") -> BulkParseResult:
     return result
 
 
-async def check_already_queued(pool, domains: list[str]) -> set[str]:
-    """Check which domains already have pending/running jobs in the last hour."""
+async def check_already_queued(pool, domains: list[str], *, org_id: UUID) -> set[str]:
+    """Which domains an organisation already has a job waiting or running for (last hour)."""
     if not domains:
         return set()
 
@@ -283,8 +283,10 @@ async def check_already_queued(pool, domains: list[str]) -> set[str]:
         WHERE status IN ('pending', 'running')
           AND created_at > NOW() - INTERVAL '1 hour'
           AND domain = ANY($1::text[])
+          AND org_id = $2
         """,
         domains,
+        org_id,
     )
     return {row["domain"] for row in rows}
 

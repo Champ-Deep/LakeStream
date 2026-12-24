@@ -1,10 +1,30 @@
+from uuid import UUID
+
 import asyncpg
 
 from src.models.domain_metadata import DomainMetadata
 
 
-async def get_domain_metadata(pool: asyncpg.Pool, domain: str) -> DomainMetadata | None:
-    row = await pool.fetchrow("SELECT * FROM domain_metadata WHERE domain = $1", domain)
+def _asked_for(alias: str, position: int) -> str:
+    """SQL: the user has a job for this domain, or for the site that it is a host of."""
+    asked = "split_part(regexp_replace(lower(j.domain), '^https?://(www\\.)?', ''), '/', 1)"
+    return (
+        f"EXISTS (SELECT 1 FROM scrape_jobs j WHERE j.user_id = ${position} AND "
+        f"({alias}.domain = {asked} OR "
+        f"right({alias}.domain, length({asked}) + 1) = '.' || {asked}))"
+    )
+
+
+async def get_domain_metadata(
+    pool: asyncpg.Pool, domain: str, *, user_id: UUID | None = None,
+) -> DomainMetadata | None:
+    """Stats of a domain. With ``user_id``, only of one that this user has scraped."""
+    vals: list[object] = [domain]
+    owned = ""
+    if user_id is not None:
+        vals.append(user_id)
+        owned = f" AND {_asked_for('dm', 2)}"
+    row = await pool.fetchrow(f"SELECT * FROM domain_metadata dm WHERE domain = $1{owned}", *vals)
     if row is None:
         return None
     return DomainMetadata(**dict(row))
@@ -57,15 +77,22 @@ async def list_domains(
     limit: int = 50,
     offset: int = 0,
     sort_by: str = "last_scraped_at",
+    user_id: UUID | None = None,
 ) -> list[DomainMetadata]:
+    """Domains with their stats. ``user_id=None`` lists everyone's, for admins only."""
     allowed_sorts = {"last_scraped_at", "success_rate", "domain"}
     if sort_by not in allowed_sorts:
         sort_by = "last_scraped_at"
 
+    vals: list[object] = [limit, offset]
+    owned = ""
+    if user_id is not None:
+        vals.append(user_id)
+        owned = f"WHERE {_asked_for('dm', 3)}"
     order = "DESC" if sort_by != "domain" else "ASC"
     rows = await pool.fetch(
-        f"SELECT * FROM domain_metadata ORDER BY {sort_by} {order} NULLS LAST LIMIT $1 OFFSET $2",
-        limit,
-        offset,
+        f"SELECT * FROM domain_metadata dm {owned} "
+        f"ORDER BY {sort_by} {order} NULLS LAST LIMIT $1 OFFSET $2",
+        *vals,
     )
     return [DomainMetadata(**dict(row)) for row in rows]

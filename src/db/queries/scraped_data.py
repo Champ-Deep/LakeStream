@@ -8,16 +8,15 @@ from src.models.scraped_data import ScrapedData
 _UPSERT_SQL = """
     INSERT INTO scraped_data
         (id, job_id, domain, data_type, url, title, metadata, org_id, user_id,
-         published_date, record_key)
-    VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11)
-    ON CONFLICT (domain, url, data_type, record_key) WHERE url IS NOT NULL
+         published_date, record_key, owner_id)
+    VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::uuid, $9::uuid, $10, $11,
+            COALESCE($9::uuid, $8::uuid))
+    ON CONFLICT (org_id, owner_id, domain, url, data_type, record_key) WHERE url IS NOT NULL
     DO UPDATE SET
         job_id = EXCLUDED.job_id,
         title = EXCLUDED.title,
         metadata = EXCLUDED.metadata,
         published_date = EXCLUDED.published_date,
-        org_id = EXCLUDED.org_id,
-        user_id = EXCLUDED.user_id,
         scraped_at = NOW()
 """
 
@@ -32,6 +31,7 @@ async def insert_scraped_data(
     title: str | None = None,
     metadata: dict | None = None,
     org_id: UUID | None = None,
+    user_id: UUID | None = None,
 ) -> UUID:
     record_id = uuid4()
     await pool.execute(
@@ -44,7 +44,7 @@ async def insert_scraped_data(
         title,
         json.dumps(metadata or {}),
         org_id,
-        None,  # user_id
+        user_id,
         None,  # published_date
         "",  # record_key
     )
@@ -58,7 +58,7 @@ _MULTI_RECORD_TYPES = {"contact", "pricing", "resource"}
 def record_key(rec: dict) -> str:
     """Key that separates several records of one type on the same page.
 
-    Empty for one-per-page types, so they keep deduping on (domain, url, type).
+    Empty for one-per-page types, so they keep deduping on (owner, domain, url, type).
     """
     if rec.get("record_key") is not None:
         return str(rec["record_key"])
@@ -77,7 +77,7 @@ async def batch_insert_scraped_data(
 ) -> int:
     """Upsert multiple scraped_data records in a single transaction.
 
-    Uses ON CONFLICT to update existing records (same domain+url+data_type)
+    Uses ON CONFLICT to update the owner's existing records (same domain+url+data_type)
     instead of creating duplicates.
     """
     if not records:
@@ -366,27 +366,3 @@ async def get_data_type_breakdown_for_domain(
             domain,
         )
     return {row["data_type"]: row["count"] for row in rows}
-
-
-async def get_scraped_data_by_domain(
-    pool: asyncpg.Pool,
-    domain: str,
-    *,
-    data_type: str | None = None,
-    limit: int = 100,
-) -> list[ScrapedData]:
-    if data_type:
-        rows = await pool.fetch(
-            "SELECT * FROM scraped_data WHERE domain = $1 AND data_type = $2 "
-            "ORDER BY scraped_at DESC LIMIT $3",
-            domain,
-            data_type,
-            limit,
-        )
-    else:
-        rows = await pool.fetch(
-            "SELECT * FROM scraped_data WHERE domain = $1 ORDER BY scraped_at DESC LIMIT $2",
-            domain,
-            limit,
-        )
-    return [_parse_row(row) for row in rows]

@@ -46,6 +46,11 @@ SESSION_KEY_PREFIX = "auth_session"
 DEFAULT_SESSION_TTL = 7200  # 2 hours (longer than regular sessions)
 
 
+def session_key(org_id: str, domain: str) -> str:
+    """Where an organisation's saved login for a domain is kept."""
+    return f"{SESSION_KEY_PREFIX}:{org_id}:{domain}"
+
+
 async def random_delay(min_ms: int = 800, max_ms: int = 3000) -> None:
     """Human-like delay between actions."""
     delay = random.randint(min_ms, max_ms) / 1000
@@ -53,9 +58,16 @@ async def random_delay(min_ms: int = 800, max_ms: int = 3000) -> None:
 
 
 class AuthenticatedSessionManager:
-    """Manages authenticated browser sessions for LinkedIn and Apollo."""
+    """Manages one organisation's authenticated sessions for LinkedIn and Apollo.
 
-    def __init__(self) -> None:
+    A saved login belongs to the organisation that sent it, so there is no way
+    to make a manager without naming one.
+    """
+
+    def __init__(self, org_id: str) -> None:
+        if not org_id:
+            raise ValueError("A saved login needs an organisation")
+        self._org_id = str(org_id)
         self._redis: redis.Redis | None = None
 
     async def _get_redis(self) -> redis.Redis:
@@ -65,7 +77,7 @@ class AuthenticatedSessionManager:
         return self._redis
 
     def _session_key(self, domain: str) -> str:
-        return f"{SESSION_KEY_PREFIX}:{domain}"
+        return session_key(self._org_id, domain)
 
     async def create_session(
         self,

@@ -24,6 +24,7 @@ async def login_page(request: Request):
 
     cfg = get_settings()
     return get_templates().TemplateResponse(
+        request,
         "pages/login.html",
         {
             "request": request,
@@ -61,6 +62,7 @@ async def login_submit(
 
     if not user or not verify_password(password, user.password_hash):
         return get_templates().TemplateResponse(
+            request,
             "pages/login.html",
             {"request": request, "error": "Invalid email or password", "email": email},
             status_code=401,
@@ -68,6 +70,7 @@ async def login_submit(
 
     if not user.is_active:
         return get_templates().TemplateResponse(
+            request,
             "pages/login.html",
             {"request": request, "error": "Account is disabled", "email": email},
             status_code=403,
@@ -106,6 +109,7 @@ async def signup_page(request: Request):
     if request.session.get("user_id"):
         return RedirectResponse(url="/", status_code=302)
     return get_templates().TemplateResponse(
+        request,
         "pages/signup.html",
         {"request": request, "error": None, "email": None, "full_name": None, "org_name": None},
     )
@@ -135,6 +139,7 @@ async def signup_submit(
     existing = await get_user_by_email(pool, email)
     if existing:
         return get_templates().TemplateResponse(
+            request,
             "pages/signup.html",
             {
                 "request": request,
@@ -148,6 +153,7 @@ async def signup_submit(
 
     if len(password) < 8:
         return get_templates().TemplateResponse(
+            request,
             "pages/signup.html",
             {
                 "request": request,

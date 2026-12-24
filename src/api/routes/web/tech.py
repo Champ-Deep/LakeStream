@@ -31,6 +31,7 @@ async def tech_lookup_page(request: Request):
         catalog_size = 0
 
     return get_templates().TemplateResponse(
+        request,
         "pages/tech/index.html",
         {
             "request": request,

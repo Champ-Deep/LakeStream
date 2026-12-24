@@ -66,6 +66,7 @@ async def users_list(request: Request):
         )
 
     return get_templates().TemplateResponse(
+        request,
         "pages/users/list.html",
         {
             "request": request,

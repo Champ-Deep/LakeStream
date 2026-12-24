@@ -6,6 +6,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse
 
 from src.api.routes.web._shared import (
+    _get_org_filter,
     _get_user_filter,
     _require_login,
     get_templates,
@@ -75,7 +76,7 @@ async def dashboard(request: Request):
     try:
         from src.db.queries.tracked_domains import list_tracked_domains
 
-        tracked_domains = await list_tracked_domains(pool)
+        tracked_domains = await list_tracked_domains(pool, org_id=_get_org_filter(request))
         if tracked_domains:
             from src.db.queries.domains import get_domain_metadata
 
@@ -90,6 +91,7 @@ async def dashboard(request: Request):
         pass  # tracked_domains table may not exist yet
 
     return get_templates().TemplateResponse(
+        request,
         "pages/dashboard.html",
         {
             "request": request,
@@ -136,6 +138,7 @@ async def health_partial(request: Request):
     }
 
     return get_templates().TemplateResponse(
+        request,
         "partials/health.html", {"request": request, "health": health}
     )
 
@@ -154,6 +157,7 @@ async def recent_jobs_partial(request: Request):
     jobs = await list_jobs(pool, user_id=user_filter, limit=5, offset=0)
 
     return get_templates().TemplateResponse(
+        request,
         "partials/recent_jobs.html", {"request": request, "jobs": jobs}
     )
 
@@ -168,8 +172,11 @@ async def top_domains_partial(request: Request):
     from src.db.queries.domains import list_domains
 
     pool = await get_pool()
-    domains = await list_domains(pool, limit=5, sort_by="success_rate")
+    domains = await list_domains(
+        pool, limit=5, sort_by="success_rate", user_id=_get_user_filter(request),
+    )
 
     return get_templates().TemplateResponse(
+        request,
         "partials/top_domains.html", {"request": request, "domains": domains}
     )

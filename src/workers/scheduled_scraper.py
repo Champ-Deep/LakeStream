@@ -30,7 +30,9 @@ async def check_scheduled_scrapes(ctx: dict) -> None:
                 tech_stack_wappalyzer=tracked.tech_stack_wappalyzer,
                 tech_stack_llm_fallback=tracked.tech_stack_llm_fallback,
             )
-            job = await create_job(pool, job_input)
+            job = await create_job(
+                pool, job_input, org_id=tracked.org_id, user_id=tracked.user_id,
+            )
 
             # Enqueue to arq worker
             redis = ctx.get("redis")
@@ -46,7 +48,7 @@ async def check_scheduled_scrapes(ctx: dict) -> None:
                     tech_stack_llm_fallback=tracked.tech_stack_llm_fallback,
                 )
 
-            await mark_scraped(pool, tracked.domain)
+            await mark_scraped(pool, tracked.domain, org_id=tracked.org_id)
             log.info(
                 "scheduled_scrape_enqueued",
                 domain=tracked.domain,

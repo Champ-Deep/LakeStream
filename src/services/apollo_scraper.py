@@ -91,8 +91,8 @@ def _split_name(full_name: str) -> dict[str, str]:
 class ApolloScraper:
     """Server-side Apollo.io people search scraper."""
 
-    def __init__(self) -> None:
-        self._session_mgr = AuthenticatedSessionManager()
+    def __init__(self, org_id: str) -> None:
+        self._session_mgr = AuthenticatedSessionManager(org_id)
 
     async def scrape_people_search(
         self,

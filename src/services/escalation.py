@@ -8,7 +8,9 @@ import structlog
 from src.config.settings import get_settings
 from src.db.queries.domains import get_domain_metadata, upsert_domain_metadata
 from src.models.scraping import FetchOptions, FetchResult, ScrapingTier
+from src.scraping.fetcher.base import fetch_session_key
 from src.scraping.fetcher.factory import create_fetcher
+from src.services.session_manager import session_key
 
 log = structlog.get_logger()
 
@@ -107,8 +109,10 @@ class EscalationService:
     def __init__(self, pool: object):
         self.pool = pool
 
-    async def _check_session_health(self, domain: str) -> dict[str, Any] | None:
-        """Check health of existing session for a domain.
+    async def _check_session_health(
+        self, domain: str, owner: str | None,
+    ) -> dict[str, Any] | None:
+        """Check health of an organisation's existing session for a domain.
 
         Checks both the authenticated session store (auth_session:, written by
         AuthenticatedSessionManager for cookie-injected LinkedIn/Apollo sessions)
@@ -118,12 +122,15 @@ class EscalationService:
 
         Args:
             domain: Domain to check session for (e.g., "linkedin.com")
+            owner: Organisation whose session it is
 
         Returns:
             Session metadata dict if session exists and is valid, None otherwise.
             Session dict contains: storage_state, created_at, last_used_at,
             request_count, authenticated
         """
+        if not owner:
+            return None
         settings = get_settings()
         client = None
 
@@ -131,7 +138,7 @@ class EscalationService:
             client = await redis.from_url(settings.redis_url)
 
             # Prefer the authenticated session (cookie-injected via AuthenticatedSessionManager)
-            for key in (f"auth_session:{domain}", f"playwright_session:{domain}"):
+            for key in (session_key(owner, domain), fetch_session_key(owner, domain)):
                 data = await client.get(key)
                 if data:
                     session = json.loads(data)
@@ -157,7 +164,9 @@ class EscalationService:
 
         return None
 
-    async def decide_initial_tier(self, domain: str) -> ScrapingTier:
+    async def decide_initial_tier(
+        self, domain: str, owner: str | None = None,
+    ) -> ScrapingTier:
         """Decide the starting tier based on domain history and session health.
 
         Handles automatic migration from deprecated tiers:
@@ -172,7 +181,7 @@ class EscalationService:
         # Special handling for LinkedIn domains - optimize based on session health
         linkedin_domains = ["linkedin.com", "www.linkedin.com", "sales.linkedin.com"]
         if domain in linkedin_domains or domain.endswith(".linkedin.com"):
-            session = await self._check_session_health(domain)
+            session = await self._check_session_health(domain, owner)
 
             if session:
                 authenticated = session.get("authenticated", False)
@@ -320,7 +329,7 @@ class EscalationService:
         _RETRY_ON = (ConnectionError, TimeoutError, OSError, asyncio.TimeoutError)
         options = options or FetchOptions()
 
-        current_tier = await self.decide_initial_tier(domain)
+        current_tier = await self.decide_initial_tier(domain, options.session_owner)
 
         while True:
             fetcher = create_fetcher(current_tier)

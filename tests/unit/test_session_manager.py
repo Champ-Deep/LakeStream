@@ -15,7 +15,7 @@ class TestSessionManager:
     """Tests for session create/get/update/destroy lifecycle."""
 
     async def test_create_session_stores_in_redis(self):
-        mgr = AuthenticatedSessionManager()
+        mgr = AuthenticatedSessionManager("org-a")
 
         mock_redis = AsyncMock()
         mgr._redis = mock_redis
@@ -27,7 +27,7 @@ class TestSessionManager:
 
         key = await mgr.create_session("linkedin.com", cookies, ttl=3600)
 
-        assert key == "auth_session:linkedin.com"
+        assert key == "auth_session:org-a:linkedin.com"
         mock_redis.set.assert_called_once()
 
         # Verify stored data structure
@@ -40,7 +40,7 @@ class TestSessionManager:
         assert stored_data["viewport"] in _VIEWPORTS
 
     async def test_create_session_converts_cookie_format(self):
-        mgr = AuthenticatedSessionManager()
+        mgr = AuthenticatedSessionManager("org-a")
         mock_redis = AsyncMock()
         mgr._redis = mock_redis
 
@@ -68,7 +68,7 @@ class TestSessionManager:
         assert pc["httpOnly"] is True
 
     async def test_get_session_returns_none_when_missing(self):
-        mgr = AuthenticatedSessionManager()
+        mgr = AuthenticatedSessionManager("org-a")
         mock_redis = AsyncMock()
         mock_redis.get.return_value = None
         mgr._redis = mock_redis
@@ -77,7 +77,7 @@ class TestSessionManager:
         assert result is None
 
     async def test_get_session_returns_data_when_present(self):
-        mgr = AuthenticatedSessionManager()
+        mgr = AuthenticatedSessionManager("org-a")
         mock_redis = AsyncMock()
 
         session_data = {
@@ -98,7 +98,7 @@ class TestSessionManager:
         assert result["request_count"] == 5
 
     async def test_update_session_increments_request_count(self):
-        mgr = AuthenticatedSessionManager()
+        mgr = AuthenticatedSessionManager("org-a")
         mock_redis = AsyncMock()
         mock_redis.ttl.return_value = 3000
 
@@ -122,16 +122,16 @@ class TestSessionManager:
         assert stored["storage_state"]["cookies"][0]["name"] == "updated"
 
     async def test_destroy_session_deletes_from_redis(self):
-        mgr = AuthenticatedSessionManager()
+        mgr = AuthenticatedSessionManager("org-a")
         mock_redis = AsyncMock()
         mgr._redis = mock_redis
 
         await mgr.destroy_session("linkedin.com")
 
-        mock_redis.delete.assert_called_once_with("auth_session:linkedin.com")
+        mock_redis.delete.assert_called_once_with("auth_session:org-a:linkedin.com")
 
     async def test_get_session_handles_invalid_json(self):
-        mgr = AuthenticatedSessionManager()
+        mgr = AuthenticatedSessionManager("org-a")
         mock_redis = AsyncMock()
         mock_redis.get.return_value = "not valid json{"
         mgr._redis = mock_redis
@@ -149,7 +149,7 @@ class TestAntiDetection:
         await random_delay(1, 5)  # Very short delay for test speed
 
     async def test_session_stores_random_fingerprint(self):
-        mgr = AuthenticatedSessionManager()
+        mgr = AuthenticatedSessionManager("org-a")
         mock_redis = AsyncMock()
         mgr._redis = mock_redis
 

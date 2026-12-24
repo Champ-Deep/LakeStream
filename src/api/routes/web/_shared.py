@@ -64,6 +64,25 @@ def _get_user_filter(request: Request) -> UUID | None:
     return UUID(uid) if uid else None
 
 
+def _get_org_filter(request: Request) -> UUID | None:
+    """Return org_id for filtering data, or None for super-admin (sees all).
+
+    Raises when a signed-in request has no organisation, so that a missing
+    value can never read as "all organisations".
+    """
+    if _auth_is_admin(request):
+        return None
+    return UUID(str(_auth_org_id(request)))
+
+
+def _owns_job(request: Request, job) -> bool:
+    """True when the signed-in user may see and act on this job."""
+    if _auth_is_admin(request):
+        return True
+    return job.org_id is not None and str(job.org_id) == str(_auth_org_id(request)) and (
+        str(job.user_id) == str(_auth_user_id(request)))
+
+
 def _clerk_frontend_api(publishable_key: str) -> str:
     """Derive the Clerk Frontend API host encoded in a publishable key.
 

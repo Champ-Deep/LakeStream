@@ -1,8 +1,9 @@
 import structlog
 from arq.connections import RedisSettings
 from arq.connections import create_pool as create_arq_pool
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException
 
+from src.api.middleware.auth import get_current_user
 from src.config.settings import get_settings
 from src.db.pool import get_pool
 from src.models.api import HealthResponse
@@ -73,8 +74,10 @@ async def health() -> HealthResponse:
 
 
 @router.get("/health/proxies")
-async def proxy_health() -> dict:
-    """Get health stats for all tracked proxies in the pool."""
+async def proxy_health(user: dict = Depends(get_current_user)) -> dict:
+    """Health stats for all tracked proxies in the pool, for admins."""
+    if not user.get("is_admin"):
+        raise HTTPException(status_code=403, detail="Admins only")
     from src.services.proxy_health import ProxyHealthTracker
 
     tracker = ProxyHealthTracker()

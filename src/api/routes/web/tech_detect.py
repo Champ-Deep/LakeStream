@@ -26,6 +26,7 @@ async def tech_detect_page(request: Request, run: str | None = None):
     from src.services.tech_categories import CANONICAL_CATEGORIES
 
     return get_templates().TemplateResponse(
+        request,
         "pages/tech_detect/index.html",
         {
             "request": request,

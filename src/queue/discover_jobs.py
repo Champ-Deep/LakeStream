@@ -51,7 +51,7 @@ async def process_discovery_job(ctx: dict, *, discovery_id: str) -> dict:
 
         # 3. Extract unique domains, filtering recently scraped
         skip_domains = await disc_queries.get_recently_scraped_domains(
-            pool, days=settings.discovery_skip_recent_days
+            pool, days=settings.discovery_skip_recent_days, org_id=job.org_id
         )
         domain_map = extract_unique_domains(results, skip_domains=skip_domains)
 
@@ -71,7 +71,9 @@ async def process_discovery_job(ctx: dict, *, discovery_id: str) -> dict:
                 max_pages=job.max_pages_per_domain,
                 data_types=job.data_types,
             )
-            scrape_job = await job_queries.create_job(pool, scrape_input, org_id=job.org_id)
+            scrape_job = await job_queries.create_job(
+                pool, scrape_input, org_id=job.org_id, user_id=job.user_id,
+            )
 
             # Record in discovery_job_domains
             await disc_queries.insert_discovery_domain(
@@ -186,7 +188,8 @@ async def check_tracked_searches(ctx: dict) -> None:
                 max_pages_per_domain=tracked.max_pages_per_domain,
             )
             disc_job = await disc_queries.create_discovery_job(
-                pool, disc_input, str(tracked.org_id)
+                pool, disc_input, str(tracked.org_id),
+                str(tracked.user_id) if tracked.user_id else None,
             )
 
             # Enqueue the discovery job

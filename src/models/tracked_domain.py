@@ -1,9 +1,12 @@
 from datetime import datetime
+from uuid import UUID
 
 from pydantic import BaseModel, Field
 
 
 class TrackedDomain(BaseModel):
+    org_id: UUID | None = None
+    user_id: UUID | None = None
     domain: str
     data_types: list[str] = Field(
         default=["blog_url", "article", "contact", "tech_stack", "resource"]

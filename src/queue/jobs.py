@@ -56,6 +56,9 @@ async def process_scrape_job(
 
     # 1. Update job status to running
     await job_queries.update_job_status(pool, uid, JobStatus.RUNNING)
+    if await job_queries.is_job_cancelled(pool, uid):
+        log.info("job_cancelled_before_start", job_id=job_id, domain=domain)
+        return {"job_id": job_id, "domain": domain, "data_extracted": 0, "cancelled": True}
 
     # Read org_id and user_id from job record for multi-tenancy
     job_record = await job_queries.get_job(pool, uid)
@@ -236,7 +239,10 @@ async def process_scrape_job(
                 from src.db.queries.tracked_domains import get_tracked_domain
                 from src.services.webhook_export import export_job_to_webhook
 
-                tracked = await get_tracked_domain(pool, domain)
+                tracked = (
+                    await get_tracked_domain(pool, domain, org_id=job_record.org_id)
+                    if job_record and job_record.org_id else None
+                )
                 if tracked and tracked.webhook_url:
                     try:
                         success = await export_job_to_webhook(uid, tracked.webhook_url)
@@ -330,6 +336,8 @@ async def process_linkedin_scrape_job(
 
     log.info("linkedin_job_started", job_id=job_id, search_url=search_url, max_pages=max_pages)
     await job_queries.update_job_status(pool, uid, JobStatus.RUNNING)
+    if await job_queries.is_job_cancelled(pool, uid):
+        return {"job_id": job_id, "contacts": 0, "cancelled": True}
 
     job_record = await job_queries.get_job(pool, uid)
     org_id = str(job_record.org_id) if job_record and job_record.org_id else None
@@ -339,7 +347,7 @@ async def process_linkedin_scrape_job(
         from src.services.linkedin_scraper import LinkedInScraper
 
         await job_queries.update_heartbeat(pool, uid)
-        scraper = LinkedInScraper()
+        scraper = LinkedInScraper(org_id)
         contacts = await scraper.scrape_search_results(
             search_url, max_pages=max_pages, cookies=session_cookies,
         )
@@ -414,6 +422,8 @@ async def process_apollo_scrape_job(
 
     log.info("apollo_job_started", job_id=job_id, search_url=search_url, max_pages=max_pages)
     await job_queries.update_job_status(pool, uid, JobStatus.RUNNING)
+    if await job_queries.is_job_cancelled(pool, uid):
+        return {"job_id": job_id, "contacts": 0, "cancelled": True}
 
     job_record = await job_queries.get_job(pool, uid)
     org_id = str(job_record.org_id) if job_record and job_record.org_id else None
@@ -423,7 +433,7 @@ async def process_apollo_scrape_job(
         from src.services.apollo_scraper import ApolloScraper
 
         await job_queries.update_heartbeat(pool, uid)
-        scraper = ApolloScraper()
+        scraper = ApolloScraper(org_id)
         contacts = await scraper.scrape_people_search(
             search_url, max_pages=max_pages, cookies=session_cookies,
         )

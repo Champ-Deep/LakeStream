@@ -454,7 +454,10 @@ class ContentWorker(BaseWorker):
             )
             from src.db.queries.tracked_domains import get_tracked_domain
 
-            tracked = await get_tracked_domain(self._pool, self.domain)
+            tracked = (
+                await get_tracked_domain(self._pool, self.domain, org_id=UUID(self.org_id))
+                if self.org_id else None
+            )
             if tracked and getattr(tracked, "webhook_url", None):
                 from src.services.change_monitor import notify_content_change
 
