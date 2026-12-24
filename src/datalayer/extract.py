@@ -56,6 +56,17 @@ class Group:
     names: tuple[str, ...] = ()  # the columns of a table, also those without a value
 
     @property
+    def blank(self) -> list[str]:
+        """Columns with a value in few rows or none.
+
+        One heading can stand over two columns, a logo and the name. Then the second has the
+        values, and the column is not blank.
+        """
+        keys = self.keys
+        return [n for n in self.names
+                if n not in keys and not any(k.startswith(f"{n} #") for k in keys)]
+
+    @property
     def keys(self) -> list[str]:
         """Keys that a fair share of the rows have, most common first."""
         seen = Counter(k for row in self.rows for k in row)

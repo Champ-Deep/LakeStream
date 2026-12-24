@@ -133,6 +133,7 @@ class _Run:
             dataset["task"], dataset["columns"], dataset["one_row_per_page"])
         self.limit: str | None = dataset["limit_reached"]
         self.sites: dict[str, asyncio.Lock] = {}
+        self.no_script: set[str] = set()  # sites where a browser saw no more in the empty columns
 
     async def all_pages(self) -> str | None:
         """Returns why the whole dataset failed, or None."""
@@ -224,12 +225,16 @@ class _Run:
         if seen["problem"] and not (seen["problem"] == "no_text" and seen["html"]):
             return seen, [], "", None
         page = await asyncio.to_thread(extract.read, seen["html"], url)
-        if seen["source"] == "direct" and (empty := mapping.awaited(self.job.names, page)):
+        if seen["source"] == "direct" and site not in self.no_script and (
+                empty := mapping.awaited(self.job.names, page)):
+            await asyncio.sleep(SITE_PAUSE)
             again = await service.read_and_count(url, PAGE_SECONDS, browser=True)
             if not again["problem"]:
                 full = await asyncio.to_thread(extract.read, again["html"], url)
                 if mapping.awaited(self.job.names, full) < empty and full.groups:
                     seen, page = again, full
+                else:
+                    self.no_script.add(site)
         try:
             rows, found_in = await mapping.rows_of(
                 self.job, site, page, seen["text"] or "",

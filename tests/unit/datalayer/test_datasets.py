@@ -154,6 +154,33 @@ async def test_prices_that_a_script_fills_in_are_read_with_a_browser(
     assert web.read == [at] * times
 
 
+async def test_a_site_whose_browser_page_has_no_more_is_asked_once(web, make):
+    pages = [f"https://shop.example/plans/{i}" for i in range(3)]
+    web.pages = {at: table(*((f"Plan {i} {at[-1]}", "") for i in range(3))) for at in pages}
+    await make(urls=pages)
+    await dataset_runner.run_next()
+    assert len(web.read) == 4
+
+
+async def test_reading_again_with_a_browser_teaches_nothing_about_the_site(
+        web, make, monkeypatch):
+    taught = []
+
+    async def learn(*said):
+        taught.append(said)
+
+    monkeypatch.setattr(service.site_routes, "learn", learn)
+    monkeypatch.setattr(service.site_routes, "forget", learn)
+    at = "https://shop.example/plans"
+    for page in (table(("Basic", "$5")), 403):
+        web.scripted = {at: page}
+        await service._read_page(at, 5, browser=True)
+    assert taught == []
+    web.pages = {at: table(("Basic", "$5"))}
+    await service._read_page(at, 5)
+    assert len(taught) == 1
+
+
 async def test_the_row_limit_stops_it(web, make, see):
     web.pages = {f"https://shop.example/{i}": table(*((f"P{i}{n}", "$1") for n in range(5)))
                  for i in range(9)}
