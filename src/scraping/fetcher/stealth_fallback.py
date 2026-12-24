@@ -25,6 +25,8 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any
 from weakref import WeakKeyDictionary
@@ -39,7 +41,7 @@ log = structlog.get_logger()
 
 # Pages that are a refusal even though the HTML is not tiny.
 _BLOCK_PAGE = re.compile(
-    r"<title[^>]*>\s*(?:Access Denied|Access to this page has been denied|Attention Required!"
+    r"<title[^<>]*>\s*(?:Access Denied|Access to this page has been denied|Attention Required!"
     r"|Just a moment\.\.\.|Pardon Our Interruption|Request unsuccessful|Blocked\b|Robot or human)",
     re.I,
 )
@@ -54,6 +56,7 @@ _CHALLENGE = re.compile(
 )
 REFUSED_STATUS = frozenset({401, 403, 405, 429, 503})
 MIN_REAL_PAGE_BYTES = 1500
+MIN_REAL_TEXT = 40  # characters a person can read; a bot check's bare script has none
 # A page this big, with a normal title and no interstitial marker, is the
 # content, whatever the status says and even if it embeds a captcha widget in a
 # form. Trustpilot answers 403 with its full 1 MB reviews page, which also holds
@@ -64,6 +67,9 @@ REAL_PAGE_BYTES = 100_000
 NETWORKIDLE_MS = 10_000
 
 
+_UNSEEN = re.compile(r"<(script|style|noscript|template|title)\b.*?</\1>|<[^<>]*>", re.S | re.I)
+
+
 def _block_page_or_interstitial(html: str) -> bool:
     head = html[:30_000]
     return bool(_BLOCK_PAGE.search(head) or _CHALLENGE.search(head))
@@ -72,10 +78,15 @@ def _block_page_or_interstitial(html: str) -> bool:
 def looks_refused(status: int, html: str) -> bool:
     """True when (status, html) is a refusal rather than the real page."""
     html = html or ""
-    if status == 0 or len(html) < MIN_REAL_PAGE_BYTES:
+    if status == 0:
         return True
     if _block_page_or_interstitial(html):
         return True
+    if status in (404, 410):  # "there is no such page" is an answer, however short
+        return False
+    if len(html) < MIN_REAL_PAGE_BYTES:
+        text = " ".join(_UNSEEN.sub(" ", html).split())
+        return status in REFUSED_STATUS or len(text) < MIN_REAL_TEXT or detect_captcha(html)
     if len(html) >= REAL_PAGE_BYTES:
         return False
     return status in REFUSED_STATUS or detect_captcha(html)
@@ -145,7 +156,10 @@ async def _camoucat(
 ) -> Rescue:
     from camoucat.async_api import AsyncCamoucat  # downloads its browser on first use
 
-    options: dict[str, Any] = {}
+    # Firefox opens addresses on this machine without its proxy unless told not to,
+    # and the proxy is what refuses them.
+    options: dict[str, Any] = {
+        "firefox_user_prefs": {"network.proxy.allow_hijacking_localhost": True}}
     if path := get_settings().camoucat_browser_path:
         options["executable_path"] = path
     status_box: dict[str, Any] = {"status": 0, "headers": {}}
@@ -234,6 +248,37 @@ def _browser_slots() -> asyncio.Semaphore:
     return _slots[loop]
 
 
+@dataclass
+class Queue:
+    """How long a page waited for its turn, which says nothing about its site."""
+
+    seconds: float = 0.0
+
+
+_queue: ContextVar[Queue | None] = ContextVar("stealth_queue", default=None)
+
+
+def watch_queue() -> Queue:
+    """Count, from here on, the time this task waits for one of the browsers."""
+    queue = Queue()
+    _queue.set(queue)
+    return queue
+
+
+@asynccontextmanager
+async def _browser_turn():
+    slots, queue, asked = _browser_slots(), _queue.get(), time.monotonic()
+    try:
+        await slots.acquire()
+    finally:
+        if queue:
+            queue.seconds += time.monotonic() - asked
+    try:
+        yield
+    finally:
+        slots.release()
+
+
 # ------------------------------------------------------------------- entry point
 
 
@@ -250,7 +295,8 @@ async def rescue(
 ) -> Rescue | None:
     """Try each stealth engine, ``first`` before the others.
 
-    Returns the first page that is not a refusal, else None.
+    Returns the first page that is not a refusal, else the last refusal (see
+    ``Rescue.refused``), else None when no engine got an answer.
     """
     if not getattr(settings, "playwright_stealth_fallback", True):
         return None
@@ -260,9 +306,10 @@ async def rescue(
     headless = bool(getattr(settings, "playwright_headless", True))
     budget_s = (timeout_ms / 1000) + max_wait_s + NETWORKIDLE_MS / 1000 + 30
 
+    refusal: Rescue | None = None
     for name in engine_order(settings, first):
         try:
-            async with _browser_slots():
+            async with _browser_turn():
                 start = time.time()
                 result = await asyncio.wait_for(
                     ENGINES[name](
@@ -297,6 +344,8 @@ async def rescue(
                 seconds=result.seconds,
             )
             return result
+        if result.status_code:
+            refusal = result
         log.info(
             "stealth_engine_refused",
             engine=name,
@@ -304,4 +353,4 @@ async def rescue(
             status=result.status_code,
             seconds=result.seconds,
         )
-    return None
+    return refusal

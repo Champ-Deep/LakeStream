@@ -163,18 +163,20 @@ class LakePlaywrightFetcher(BaseFetcher):
 
         engine: str | None = None
         # Refused? Give the page a second chance with stronger stealth browsers.
-        if options.engine is None and stealth_fallback.should_rescue(
-                status_code, html, blocked, captcha):
+        refused = stealth_fallback.should_rescue(status_code, html, blocked, captcha)
+        # A refusal can come with a normal status and no captcha: say so if no engine helps.
+        blocked = blocked or refused
+        if refused and options.engine is None:
             rescued = await stealth_fallback.rescue(
                 url, settings, screenshot=bool(options.capture_screenshot),
                 first=stealth_fallback.first_for(html),
             )
-            if rescued is not None:
+            if rescued is not None and not rescued.refused:
                 html, status_code, resp_headers = rescued.html, rescued.status_code, rescued.headers
                 screenshot_bytes = rescued.screenshot_bytes or screenshot_bytes
                 blocked, captcha = False, False
                 engine = rescued.engine
-        elif blocked or captcha:
+        elif not refused:
             # Error status or a captcha widget, but the body is the real page (e.g. a
             # 403 carrying the full content): keep it instead of escalating it away.
             blocked, captcha = False, False
@@ -209,7 +211,7 @@ class LakePlaywrightFetcher(BaseFetcher):
             tier_used=ScrapingTier.PLAYWRIGHT,
             cost_usd=TIER_COSTS["playwright"],
             duration_ms=int((time.time() - start) * 1000),
-            blocked=got is None,
+            blocked=got is None or got.refused,
             screenshot_bytes=got.screenshot_bytes if got else None,
             engine=got.engine if got else options.engine,
         )

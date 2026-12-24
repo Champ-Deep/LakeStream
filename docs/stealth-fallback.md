@@ -7,6 +7,9 @@
 | `camoucat` | camoucat (Camoufox until December 2026) | MIT, browser MPL-2.0 | first |
 | `scrapling` | Scrapling with patchright Chromium | BSD-3, Apache-2.0 | second, first on Akamai |
 
+camoucat also installs two small libraries under LGPL-3.0-or-later, `myuri` and
+`cursory`. They are used unchanged, as separate packages.
+
 `invisible_firefox` is gone: invisible-playwright releases after 0.62.0 are
 licensed for noncommercial use only, and the open pin `>=0.40.0` installed one.
 The old name in `PLAYWRIGHT_STEALTH_ENGINES` now means `camoucat`.

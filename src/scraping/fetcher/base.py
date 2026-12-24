@@ -31,6 +31,7 @@ from typing import Any
 
 import redis.asyncio as redis
 import structlog
+from selectolax.parser import HTMLParser
 
 from src.config.settings import get_settings
 from src.models.scraping import FetchOptions, FetchResult, ScrapingTier
@@ -41,10 +42,8 @@ log = structlog.get_logger()
 
 
 
-_SCRIPT_STYLE_RE = re.compile(r"<(script|style|noscript|template)\b.*?</\1>", re.S | re.I)
-_TAG_RE = re.compile(r"<[^>]+>")
 _SPA_MOUNT_RE = re.compile(
-    r'<div[^>]+id=["\'](root|app|__next|__nuxt|svelte|main-app)["\'][^>]*>\s*</div>'
+    r'<div[^<>]+id=["\'](root|app|__next|__nuxt|svelte|main-app)["\'][^<>]*>\s*</div>'
 )
 
 
@@ -126,7 +125,10 @@ class BaseFetcher(abc.ABC):
         has_mount = bool(_SPA_MOUNT_RE.search(lowered)) or "enable javascript" in lowered
         if not has_mount:
             return False
-        text = _TAG_RE.sub(" ", _SCRIPT_STYLE_RE.sub(" ", html))
+        tree = HTMLParser(html)
+        for unseen in tree.css("script, style, noscript, template"):
+            unseen.decompose()
+        text = tree.root.text(separator=" ") if tree.root else ""
         return len(" ".join(text.split())) < 200
 
     # -- Redis-backed session persistence --------------------------------
