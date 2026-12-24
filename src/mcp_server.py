@@ -6,7 +6,6 @@ Run with:
     python -m src.mcp_server --transport http     # streamable HTTP (production)
 """
 
-import asyncio
 import json
 import sys
 from typing import Any
@@ -689,6 +688,7 @@ async def extract_pdf_content(url: str) -> str:
     import httpx
 
     from src.scraping.parser.pdf_parser import parse_pdf, pdf_to_markdown
+    from src.utils.aside import in_document_thread
     from src.utils.egress import ensure_safe_url, guard_proxy_url
 
     try:
@@ -704,7 +704,7 @@ async def extract_pdf_content(url: str) -> str:
                     "success": False,
                 })
 
-            result = await asyncio.to_thread(parse_pdf, resp.content)
+            result = await in_document_thread(parse_pdf, resp.content)
             markdown = pdf_to_markdown(result)
 
             return json.dumps({

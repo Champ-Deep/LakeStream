@@ -525,6 +525,7 @@ async def extract_pdf(request: Request):
     import httpx
 
     from src.scraping.parser.pdf_parser import parse_pdf, pdf_to_markdown
+    from src.utils.aside import in_document_thread
     from src.utils.egress import ensure_safe_url, guard_proxy_url
 
     try:
@@ -540,7 +541,7 @@ async def extract_pdf(request: Request):
             if "pdf" not in content_type and not url.lower().endswith(".pdf"):
                 return {"success": False, "error": f"Not a PDF (content-type: {content_type})"}
 
-            result = await asyncio.to_thread(parse_pdf, resp.content)
+            result = await in_document_thread(parse_pdf, resp.content)
             markdown = pdf_to_markdown(result)
 
             return {

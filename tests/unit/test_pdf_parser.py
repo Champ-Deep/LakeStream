@@ -1,15 +1,19 @@
 """Tests for PDF parser."""
 
+import asyncio
+import time
+
 import pytest
 from structlog.testing import capture_logs
 
-from src.scraping.parser import pdf_tables
+from src.scraping.parser import pdf_reader
 from src.scraping.parser.pdf_parser import (
     MAX_PDF_BYTES,
     PdfParseResult,
     parse_pdf,
     pdf_to_markdown,
 )
+from src.utils.aside import in_document_thread
 
 
 def _pdf(*pages: str, title: str = "", author: str = "") -> bytes:
@@ -108,16 +112,30 @@ class TestParsePdf:
         rows = [["Name", "City"], ["Acme", "Oslo"]]
         assert parse_pdf(_pdf(_table(rows))).tables == [rows]
 
-    @pytest.mark.parametrize("limit, value", [("TABLE_SECONDS", 4), ("TABLE_BYTES", 300_000_000)])
+    @pytest.mark.parametrize("limit, value", [("PDF_SECONDS", 4), ("PDF_BYTES", 300_000_000)])
     def test_a_heavy_page_costs_only_its_own_tables(self, monkeypatch, limit, value):
-        monkeypatch.setattr(pdf_tables, limit, value)
+        monkeypatch.setattr(pdf_reader, limit, value)
         rows = [["Name", "City"], ["Acme", "Oslo"]]
         heavy = "\n".join([_text("some text")] * 60_000)
         with capture_logs() as logs:
             result = parse_pdf(_pdf(_table(rows), heavy, _table(rows)))
-        assert [(e["event"], e["pages_read"]) for e in logs] == [("pdf_tables_cut", 1)]
+        assert [(e["event"], e["pages_with_tables_read"]) for e in logs] == [("pdf_cut", 1)]
         assert result.tables == [rows]
         assert result.page_count == 3 and "Acme" in result.text
+
+    def test_keeps_the_pages_before_it_becomes_too_much_text(self, monkeypatch):
+        monkeypatch.setattr(pdf_reader, "MAX_PRINTED", 1_000)
+        result = parse_pdf(_pdf(_text("First page"), _text("long " * 400)))
+        assert result.text == "First page"
+        assert result.page_count == 2
+
+    async def test_waiting_documents_leave_the_shared_threads_free(self):
+        waiting = [in_document_thread(time.sleep, 0.3) for _ in range(12)]
+        documents = asyncio.gather(*waiting)
+        start = time.monotonic()
+        await asyncio.gather(*(asyncio.to_thread(time.sleep, 0) for _ in range(20)))
+        assert time.monotonic() - start < 0.25
+        await documents
 
     def test_returns_empty_result_for_invalid_bytes(self):
         result = parse_pdf(b"not a real pdf")
