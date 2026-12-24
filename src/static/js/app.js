@@ -218,7 +218,6 @@ document.addEventListener('alpine:init', () => {
     rawOnly: false,
     llmMode: 'off',      // 'off' | 'fallback' | 'only'
     llmAvailable: false,
-    techWappalyzer: false,
     techLlmFallback: false,
     priority: 5,
     showPanel: false,
@@ -299,7 +298,6 @@ document.addEventListener('alpine:init', () => {
         payload.llm_mode = this.llmMode;
       }
       if (this.dataTypes.includes('tech_stack')) {
-        if (this.techWappalyzer) payload.tech_stack_wappalyzer = true;
         if (this.techLlmFallback) payload.tech_stack_llm_fallback = true;
       }
 
@@ -536,7 +534,6 @@ document.addEventListener('alpine:init', () => {
     maxPages: 100,
     webhookUrl: '',
     loading: false,
-    techWappalyzer: false,
     techLlmFallback: false,
     llmAvailable: false,
     allDataTypes: [
@@ -576,7 +573,6 @@ document.addEventListener('alpine:init', () => {
         max_pages: parseInt(this.maxPages),
       };
       if (this.webhookUrl) payload.webhook_url = this.webhookUrl;
-      if (this.techWappalyzer) payload.tech_stack_wappalyzer = true;
       if (this.techLlmFallback) payload.tech_stack_llm_fallback = true;
 
       try {
@@ -599,7 +595,7 @@ document.addEventListener('alpine:init', () => {
     }
   }));
 
-  // Human labels for every evidence_type. 'wappalyzer' is injected by the merge
+  // Human labels for every evidence_type. 'catalog' is injected by the merge
   // step and is absent from the parser's own confidence map, so it must be here
   // explicitly or those rows render a blank Source cell.
   const TD_SOURCE_LABELS = {
@@ -609,7 +605,8 @@ document.addEventListener('alpine:init', () => {
     link_url: 'Link URL',
     inline_script: 'Inline script',
     html_fallback: 'HTML match',
-    wappalyzer: 'Wappalyzer',
+    catalog: 'Fingerprint catalog',
+    wappalyzer: 'Fingerprint catalog', // results stored before the change
   };
   const TD_CONFIDENCE_RANK = { high: 0, medium: 1, low: 2 };
 

@@ -1,9 +1,8 @@
 """Canonical technology categories and normalization of the mixed namespace.
 
 `TechParser` emits lowercase snake_case category ids (`cms`, `js_library`).
-The Wappalyzer library pass emits its own human-readable names (`Page builders`,
-`WordPress plugins`), and `_merge_wappalyzer_detections` writes those verbatim
-into the same `DetectedTech.category` field, plus a literal `"other"` sentinel
+The fingerprint pass emits the engine's ids (`web_server`), and catalogs in the
+Wappalyzer format have readable names (`Page builders`). Both end up in the same `DetectedTech.category` field, plus a literal `"other"` sentinel
 when a technology has no categories at all.
 
 Everything user-facing keys off `normalize_category`, so the UI filter, the
@@ -11,6 +10,8 @@ grouped output and the CSV export all speak one vocabulary.
 """
 
 from __future__ import annotations
+
+from src.scraping.parser.tech_engine import CATEGORY_TO_FIELD
 
 CANONICAL_CATEGORIES: list[tuple[str, str]] = [
     ("cms", "CMS / Platform"),
@@ -194,6 +195,17 @@ _FIELD_TO_ID: dict[str, str] = {
     "os": "os",
     "security": "security",
     "widgets": "widgets",
+    # Fields of TechStackMetadata that TechParser does not have.
+    "web_servers": "web_server",
+    "programming_languages": "programming_language",
+    "server_os": "os",
+    "seo_tools": "seo",
+    "payment_processors": "payment_processor",
+    "advertising": "advertising",
+    "maps": "maps",
+    "translation": "widgets",
+    "email_hosting": "hosting",
+    "ssl_certificate": "security",
 }
 
 _LOWER_LOOKUP: dict[str, str] = {k.lower(): v for k, v in WAPP_CATEGORY_TO_ID.items()}
@@ -203,7 +215,7 @@ def normalize_category(raw: str | None) -> str:
     """Map any category string from any detector onto a canonical id.
 
     Resolution order: canonical id -> exact Wappalyzer name -> case-insensitive
-    Wappalyzer name -> flat `detect()` field name -> "other". Never raises and
+    Wappalyzer name -> field name -> the field of an engine category -> "other". Never raises and
     never returns an id outside CANONICAL_IDS, so nothing is silently dropped.
     """
     if not raw:
@@ -213,7 +225,7 @@ def normalize_category(raw: str | None) -> str:
     mapped = WAPP_CATEGORY_TO_ID.get(raw) or _LOWER_LOOKUP.get(raw.lower())
     if mapped:
         return mapped
-    return _FIELD_TO_ID.get(raw, OTHER)
+    return _FIELD_TO_ID.get(raw) or _FIELD_TO_ID.get(CATEGORY_TO_FIELD.get(raw, ""), OTHER)
 
 
 def field_to_id(field: str) -> str:

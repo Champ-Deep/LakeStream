@@ -1,20 +1,26 @@
-"""PDF document parser using PyMuPDF + pdfplumber.
+"""PDF document parser using PDFium (pypdfium2) and pdfplumber.
 
-Extracts text, tables, and metadata from PDF bytes.
-PyMuPDF (fitz) handles text/metadata; pdfplumber handles tables.
-Both are pure Python wheels — no system dependencies for Railway.
+PDFium reads text and metadata; pdfplumber reads tables (`pdf_tables.py`). Both come as wheels
+with permissive licences (BSD/Apache and MIT), with no system dependencies.
 """
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 
+import pypdfium2 as pdfium
 import structlog
+
+from src.scraping.parser.pdf_tables import read_tables
 
 log = structlog.get_logger()
 
 # Max PDF size to process (10 MB)
 MAX_PDF_BYTES = 10 * 1024 * 1024
+
+# PDFium must not be called from two threads at once.
+_pdfium_lock = threading.Lock()
 
 
 @dataclass
@@ -45,66 +51,46 @@ def parse_pdf(content: bytes) -> PdfParseResult:
 
     result = PdfParseResult()
 
-    # --- Text + metadata via PyMuPDF ---
     try:
-        import pymupdf
-
-        doc = pymupdf.open(stream=content, filetype="pdf")
-        result.page_count = len(doc)
-
-        # Metadata
-        meta = doc.metadata or {}
-        result.metadata = {
-            "title": meta.get("title", ""),
-            "author": meta.get("author", ""),
-            "subject": meta.get("subject", ""),
-            "creator": meta.get("creator", ""),
-            "producer": meta.get("producer", ""),
-            "creation_date": meta.get("creationDate", ""),
-            "page_count": result.page_count,
-        }
-
-        # Text extraction — page by page
-        pages_text = []
-        for page in doc:
-            text = page.get_text("text")
-            if text:
-                pages_text.append(text.strip())
-
-        result.text = "\n\n".join(pages_text)
-        result.word_count = len(result.text.split()) if result.text else 0
-
-        doc.close()
-    except ImportError:
-        log.warning("pymupdf_not_installed")
-        return result
+        with _pdfium_lock:
+            _read_text(content, result)
     except Exception as e:
         log.error("pdf_text_extraction_error", error=str(e))
         return result
 
-    # --- Table extraction via pdfplumber ---
     try:
-        import pdfplumber
-
-        with pdfplumber.open(stream=content) as pdf:
-            for page in pdf.pages:
-                page_tables = page.extract_tables()
-                if page_tables:
-                    for table in page_tables:
-                        # Convert None cells to empty strings
-                        cleaned = [
-                            [str(cell) if cell is not None else "" for cell in row]
-                            for row in table
-                            if row  # skip empty rows
-                        ]
-                        if cleaned:
-                            result.tables.append(cleaned)
-    except ImportError:
-        log.debug("pdfplumber_not_installed_skipping_tables")
+        result.tables = read_tables(content)
     except Exception as e:
         log.warning("pdf_table_extraction_error", error=str(e))
 
     return result
+
+
+def _read_text(content: bytes, result: PdfParseResult) -> None:
+    doc = pdfium.PdfDocument(content)
+    try:
+        result.page_count = len(doc)
+        meta = doc.get_metadata_dict()
+        result.metadata = {
+            "title": meta.get("Title", ""),
+            "author": meta.get("Author", ""),
+            "subject": meta.get("Subject", ""),
+            "creator": meta.get("Creator", ""),
+            "producer": meta.get("Producer", ""),
+            "creation_date": meta.get("CreationDate", ""),
+            "page_count": result.page_count,
+        }
+        pages = []
+        for page in doc:
+            text = page.get_textpage().get_text_range()
+            # PDFium puts U+FFFE where a word was hyphenated at a line end.
+            text = text.replace("\ufffe", "").replace("\r\n", "\n").strip()
+            if text:
+                pages.append(text)
+        result.text = "\n\n".join(pages)
+        result.word_count = len(result.text.split())
+    finally:
+        doc.close()
 
 
 def pdf_to_markdown(result: PdfParseResult) -> str:

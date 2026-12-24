@@ -1,7 +1,7 @@
 """Universal document → markdown converter ("Parse Bytes").
 
 Dispatches raw bytes by detected file type to the right parser:
-  - PDF   → pdf_parser (PyMuPDF + pdfplumber)
+  - PDF   → pdf_parser (PDFium + pdfplumber)
   - DOCX  → mammoth (docx→HTML) → html_to_markdown
   - HTML  → html_to_markdown
   - text / markdown / csv → decoded passthrough

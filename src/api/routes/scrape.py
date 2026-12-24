@@ -540,7 +540,7 @@ async def extract_pdf(request: Request):
             if "pdf" not in content_type and not url.lower().endswith(".pdf"):
                 return {"success": False, "error": f"Not a PDF (content-type: {content_type})"}
 
-            result = parse_pdf(resp.content)
+            result = await asyncio.to_thread(parse_pdf, resp.content)
             markdown = pdf_to_markdown(result)
 
             return {

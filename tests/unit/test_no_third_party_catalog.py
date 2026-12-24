@@ -15,7 +15,23 @@ REPO_ROOT = Path(__file__).parents[2]
 
 # Wappalyzer-format catalog entries are recognizable by this field combination
 # inside a single JSON object; no legitimate LakeStream file has it.
-_DATASET_FIELDS = ("cats", "scriptSrc")
+_DATASET_FIELDS = ("cats", "website")
+
+
+# Copyleft packages and stray copies of them. They were all part of the tree once.
+_BANNED_PACKAGES = ("python-wappalyzer", "pymupdf", "builtwith")
+
+
+def _is_catalog(data) -> bool:
+    """A catalog, also when it sits under a key such as "technologies" or "apps"."""
+    if not isinstance(data, dict):
+        return False
+    return any(
+        isinstance(v, dict) and ("cats" in v or any(
+            isinstance(inner, dict) and "cats" in inner for inner in v.values()
+        ))
+        for v in data.values()
+    )
 
 
 def _tracked_files() -> list[Path]:
@@ -28,7 +44,7 @@ def _tracked_files() -> list[Path]:
 def test_no_wappalyzer_format_json_is_tracked():
     offenders = []
     for path in _tracked_files():
-        if path.suffix != ".json":
+        if ".json" not in path.name or path.suffix == ".gz":
             continue
         try:
             text = path.read_text(encoding="utf-8", errors="ignore")
@@ -39,15 +55,26 @@ def test_no_wappalyzer_format_json_is_tracked():
                 data = json.loads(text)
             except json.JSONDecodeError:
                 continue
-            if isinstance(data, dict) and any(
-                isinstance(v, dict) and "cats" in v for v in data.values()
-            ):
+            if _is_catalog(data):
                 offenders.append(str(path.relative_to(REPO_ROOT)))
     assert not offenders, (
         f"Wappalyzer-format catalog data is tracked in the repo: {offenders}. "
         "That data is GPL-3.0 — keep it in the gitignored .tech-reference/ "
         "and author signatures natively (docs/adding-tech-signatures.md)."
     )
+
+
+def test_a_nested_catalog_is_recognized():
+    entry = {"Some tech": {"cats": [1], "website": "https://example.com"}}
+    assert _is_catalog(entry)
+    assert _is_catalog({"categories": {}, "technologies": entry})
+    assert not _is_catalog({"paths": {"/a": {"get": {}}}})
+
+
+def test_no_copyleft_package_is_required():
+    for name in ("requirements.txt", "pyproject.toml"):
+        text = (REPO_ROOT / name).read_text().lower()
+        assert not [p for p in _BANNED_PACKAGES if p in text], name
 
 
 def test_reference_directory_is_gitignored():

@@ -294,6 +294,28 @@ class TestDomEvidence:
         dom_sigs = [s for s in sigs if s.target == te.TARGET_DOM]
         assert dom_sigs and dom_sigs[0].selectors == ["div[data-elementor-type]"]
 
+    def test_external_catalog_dom_needs_its_condition(self, tmp_path):
+        """An element that nearly every page has proves nothing by itself."""
+        sigs = _load_catalog(tmp_path, {
+            "Mount": {"cats": [12], "dom": {"body > div": {"properties": {"_root": ""}}}},
+            "Pay": {"cats": [41], "dom": {"button": {"text": "Pay with Pay"}}},
+            "Shop": {"cats": [6], "dom": {
+                "link": {"attributes": {"href": r"/shop-([\d.]+)/\;version:\1"}},
+            }},
+            "Malformed": {"cats": [6], "dom": {"link": {"attributes": ["href"]}}},
+        })
+        catalog = te._Catalog(sigs)
+
+        def found(html):
+            return {
+                d.name: d.version for d in te.detect(te.extract_page_signals(html), catalog)
+            }
+
+        assert found('<link href="/a.css"><body><div></div><button>Go</button>') == {}
+        assert found(
+            '<link href="/a.css"><link href="/shop-2.1/x.css"><button>Pay with Pay</button>'
+        ) == {"Pay": None, "Shop": "2.1"}
+
 
 class TestCategoryFieldGuard:
     """Every category in the compiled catalog must be deliberately routed.

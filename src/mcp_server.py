@@ -6,6 +6,7 @@ Run with:
     python -m src.mcp_server --transport http     # streamable HTTP (production)
 """
 
+import asyncio
 import json
 import sys
 from typing import Any
@@ -59,9 +60,8 @@ async def submit_scrape_job(
                      Leave empty for auto-detection (recommended).
         region: Geo-target region for proxy selection: us, eu, uk, de, asia, in, au.
                 Leave empty for default routing.
-        tech_stack_wappalyzer: When tech_stack is in data_types, also run the
-                                Wappalyzer library as an extra detection pass
-                                (broader coverage, slower). Homepage only.
+        tech_stack_wappalyzer: Kept for older callers, no effect: every page is
+                                matched against the whole fingerprint catalog.
         tech_stack_llm_fallback: When tech_stack is in data_types, fall back to
                                   an LLM guess if nothing else detected anything.
                                   Homepage only.
@@ -704,7 +704,7 @@ async def extract_pdf_content(url: str) -> str:
                     "success": False,
                 })
 
-            result = parse_pdf(resp.content)
+            result = await asyncio.to_thread(parse_pdf, resp.content)
             markdown = pdf_to_markdown(result)
 
             return json.dumps({

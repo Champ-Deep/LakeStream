@@ -141,10 +141,6 @@
                 </label>
                 <template x-if="dt.value === 'tech_stack' && dataTypes.includes('tech_stack')">
                   <div class="ml-7 mt-1.5 space-y-1">
-                    <label class="flex items-center gap-2 text-xs text-slate-500 cursor-pointer">
-                      <input type="checkbox" x-model="techWappalyzer" class="w-3.5 h-3.5 rounded accent-brand-red">
-                      Use Wappalyzer library (broader coverage, slower)
-                    </label>
                     <label
                       class="flex items-center gap-2 text-xs text-slate-500 cursor-pointer"
                       :class="!llmAvailable ? 'opacity-50 cursor-not-allowed' : ''"

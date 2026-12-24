@@ -276,18 +276,17 @@ Both are available and neither replaces the other:
 | Surface | Engine | How it works |
 |---------|--------|--------------|
 | `/tech`, `/api/tech/*` | Catalog engine (`src/scraping/parser/tech_engine.py`) | LakeStream's own curated fingerprint set, precompiled once per process and matched against targeted page fields (script URLs, one named header, a cookie, a meta tag). Measured ~2600x faster than matching every pattern over the whole document. |
-| `/tech-detect`, `tech_detect_jobs` | Wappalyzer (`src/scraping/parser/wappalyzer_runner.py`) | Runs the real Wappalyzer fingerprint library plus the `TechParser` signature set (`tech_parser.py`, `wapp_converted_signatures.py`). |
+| `/tech-detect`, `tech_detect_jobs` | `TechParser` and the catalog engine (`src/scraping/parser/wappalyzer_runner.py`) | Runs both over the same curated signatures and merges what they find. |
 
-Per tracked domain, two optional add-on layers run homepage-only and are off
-by default. Set them on the tracked-domain row:
+Per tracked domain, one optional add-on layer runs homepage-only and is off
+by default. Set it on the tracked-domain row:
 
 | Flag | Effect |
 |------|--------|
-| `tech_stack_wappalyzer` | Merges any extra Wappalyzer findings into the crawler record |
 | `tech_stack_llm_fallback` | Asks the LLM for a stack guess, only when nothing recommended was detected |
 
-The Wappalyzer catalog is deliberately **not** vendored as a fingerprint
-database; see `docs/TECH_CATALOG.md` and `docs/adding-tech-signatures.md`.
+No Wappalyzer code or catalog is part of LakeStream. `TECH_CATALOG_PATH` adds
+one of your own for wider coverage; see `docs/TECH_CATALOG.md` and `docs/adding-tech-signatures.md`.
 Signatures live in `src/data/tech_signatures.py`, whose header documents the
 accuracy rules that keep `cdn` and `hosting` false positives at a measured
 ~1.3%.
