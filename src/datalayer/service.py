@@ -17,11 +17,13 @@ from src.datalayer.db import get_pool
 from src.datalayer.errors import ApiError
 from src.datalayer.health import count_call
 from src.models.scraping import ScrapingTier
+from src.scraping.fetcher import stealth_fallback
 from src.utils.egress import ResolveError, UnsafeURLError, ensure_safe_url
 
 log = structlog.get_logger()
 
 FETCH_SECONDS = 120
+QUEUE_SECONDS = 5  # a page that waited longer than this for a browser timed out because of us
 MAX_TEXT = 200_000
 
 # How a page was read, in words a caller can use.
@@ -69,12 +71,14 @@ async def _read_page(url: str, seconds: float) -> dict[str, Any]:
     nothing = {"title": None, "text": None, "status_code": None, "source": None, "html": ""}
     host = urlsplit(url).netloc
     known = await site_routes.start_for(host)
+    queue = stealth_fallback.watch_queue()
     try:
         async with _fetch_slots(), asyncio.timeout(seconds):
             got = await ScraperService().scrape(
                 url, proxy_available=False, keep_html=True, **known)
     except TimeoutError:
-        await _learn_refusal(host, known)
+        if queue.seconds < QUEUE_SECONDS:
+            await _learn_refusal(host, known)
         return nothing | {"problem": "timeout"}
     status = got["status_code"] or None
     source = "hard" if got["engine"] else _SOURCES.get(got["tier_used"])

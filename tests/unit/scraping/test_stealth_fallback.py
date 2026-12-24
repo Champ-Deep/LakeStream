@@ -129,10 +129,10 @@ async def test_missing_or_crashing_engines_are_skipped(ladder):
     assert calls == ["first", "second"]
 
 
-async def test_all_refused_returns_none(ladder):
+async def test_all_refused_is_still_a_refusal(ladder):
     calls, outcomes, settings = ladder
     outcomes.update({"first": (403, AKAMAI), "second": (403, PERIMETERX)})
-    assert await sf.rescue("https://acme.test", settings) is None
+    assert (await sf.rescue("https://acme.test", settings)).refused
 
 
 async def test_setting_off_tries_nothing(ladder):
@@ -358,3 +358,83 @@ def test_cloudflare_bot_script_on_a_normal_page_is_not_a_challenge():
         "</body>", '<script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script></body>'
     )
     assert not sf.looks_refused(200, page)
+
+
+NOT_FOUND = "<html><head><title>404</title></head><body><h1>Page not found</h1></body></html>"
+CONTACT = ("<html><body><h1>Contact</h1><p>Acme Ltd, 1 High Street, London. "
+           "Call 020 7946 0000.</p></body></html>")
+
+
+@pytest.mark.parametrize("status,html,refused", [
+    (404, NOT_FOUND, False),
+    (410, "", False),
+    (200, CONTACT, False),
+    (500, CONTACT, False),
+    (403, CONTACT, True),
+    (404, CLOUDFLARE, True),
+    (200, "<html><script>" + "x()" * 200 + "</script></html>", True),  # a bare bot check
+])
+def test_a_short_answer_is_not_always_a_refusal(status, html, refused):
+    assert sf.looks_refused(status, html) is refused
+
+
+async def test_the_last_refusal_keeps_its_status(ladder):
+    calls, outcomes, settings = ladder
+    outcomes.update({"first": (403, AKAMAI), "second": RuntimeError("launch failed")})
+    r = await sf.rescue("https://acme.test", settings)
+    assert calls == ["first", "second"] and r.refused and r.status_code == 403
+
+
+@needs_chromium
+@pytest.mark.usefixtures("local_pages")
+@pytest.mark.parametrize("status,body", [
+    (403, AKAMAI), (200, CLOUDFLARE),
+    (200, "<html><body><p>Please confirm you are human</p>" + RECAPTCHA_WIDGET + "</body></html>"),
+])
+async def test_a_refusal_stays_one_on_a_site_no_engine_opens(monkeypatch, status, body):
+    from src.models.scraping import FetchOptions
+    from src.scraping.fetcher import lake_playwright_fetcher as mod
+
+    async def nothing(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(mod.stealth_fallback, "rescue", None)  # asking it would fail the test
+    fetcher = mod.LakePlaywrightFetcher()
+    for name in ("_get_redis_client", "_load_session", "_save_session"):
+        monkeypatch.setattr(fetcher, name, nothing)
+    site = _Site(status, body)
+    try:
+        got = await fetcher.fetch(site.url, FetchOptions(engine=sf.NO_ENGINE))
+    finally:
+        site.close()
+    assert got.blocked and got.status_code == status
+
+
+async def test_time_spent_waiting_for_a_browser_is_counted(monkeypatch):
+    async def engine(url, **kw):
+        await asyncio.sleep(0.1)
+        return sf.Rescue("camoucat", 200, REAL_PAGE)
+
+    async def one():
+        queue = sf.watch_queue()
+        await sf.rescue("https://acme.test/", get_settings())
+        return queue.seconds
+
+    monkeypatch.setattr(sf, "ENGINES", {"camoucat": engine})
+    waits = sorted(await asyncio.gather(*(one() for _ in range(3))))
+    assert waits[1] < 0.05 and waits[2] >= 0.09
+
+
+@pytest.mark.parametrize("part", ["<", "<script ", "<script>", "<div ", "<div id=", "<title ",
+                                  "<a><"])
+def test_a_page_of_broken_tags_does_not_hold_the_service(part):
+    import time
+
+    from src.scraping.fetcher.base import BaseFetcher
+
+    page = "<html><body>enable javascript<p>" + part * (300_000 // len(part)) + "</p></body></html>"
+    start = time.perf_counter()
+    BaseFetcher.is_blocked(200, page)
+    BaseFetcher.looks_like_js_shell(page)
+    sf.should_rescue(403, page, blocked=True, captcha=True)
+    assert time.perf_counter() - start < 2

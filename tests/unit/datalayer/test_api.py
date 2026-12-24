@@ -14,6 +14,7 @@ from src.config.settings import get_settings
 from src.datalayer import db, keys, service, webhooks
 from src.datalayer.api import Scope, v1
 from src.models.scraping import ScrapingTier
+from src.scraping.fetcher import stealth_fallback
 
 SPEC = yaml.safe_load((Path(__file__).parents[3] / "openapi.yaml").read_text())
 METHODS = ("get", "post", "put", "patch", "delete")
@@ -103,6 +104,25 @@ async def test_a_closed_site_is_not_asked_for_minutes_each_time(client, site, po
     assert [await read(n, **no) for n in (4, 5)] == [{}, {"engine": "none"}]
     # It opened up for a plain request.
     assert [await read(n) for n in (6, 7)] == [{"engine": "none"}, {}]
+
+
+async def test_a_page_that_timed_out_in_our_own_queue_says_nothing_about_its_site(
+        client, site, pool, monkeypatch):
+    waited = 0.0
+
+    async def scrape(self, url, **known):
+        stealth_fallback._queue.get().seconds = waited
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(site, "scrape", scrape)
+    monkeypatch.setattr(service, "FETCH_SECONDS", 0.05)
+    for waited in (60.0, 0.0):
+        for n in range(2):
+            got = await client.post("/api/v1/pages/fetch",
+                                    json={"url": f"https://busy.example/{waited}/{n}"})
+            assert got.json()["problem"] == "timeout"
+        closed = await pool.fetchval("SELECT count(*) FROM site_routes WHERE how = 'closed'")
+        assert closed == (waited == 0)
 
 
 async def test_a_page_in_a_browser_starts_there_next_time(client, site):
