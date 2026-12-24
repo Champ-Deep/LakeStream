@@ -237,7 +237,7 @@
         if (c.status !== 'done') return '';
         if (c.limit_reached === 'rows') return `It stopped at your limit of ${count(c.max_rows, 'row')}. There may be more to find.`;
         if (c.limit_reached === 'pages') return `It stopped at your limit of ${count(c.max_pages, 'page')}. There may be more to find.`;
-        if (c.limit_reached === 'row_pages') return `It reached your limit of ${count(c.max_pages, 'page')} before every row's own page was opened, so some rows have gaps.`;
+        if (c.limit_reached === 'row_pages') return 'The list was read, but the limits did not leave room for every row\'s own page, so some rows have gaps.';
         if (c.limit_reached === 'time') return 'It stopped at the time limit. There may be more to find.';
         return '';
       },

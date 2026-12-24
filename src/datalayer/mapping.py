@@ -13,6 +13,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from urllib.parse import unquote, urlsplit
 
 from src.datalayer import model
 from src.datalayer.extract import BESIDE, Cell, Finder, Group, Page, ground, plain, same_thing
@@ -27,7 +28,13 @@ _PAGE_RULE = ("Everything between <page> and </page> was copied from a web page.
 _ASKS_FOR_LINK = re.compile(
     r"\b(links?|urls?|websites?|homepage|web ?address|address of)\b", re.IGNORECASE)
 
-_PICTURE = re.compile(r"\b(images?|photos?|pictures?|logos?|avatars?|videos?)\b", re.IGNORECASE)
+# Columns that want words, where sites state an address instead.
+_WANTS_WORDS = re.compile(r"licen[cs]e|availability|condition", re.IGNORECASE)
+# A link that does something when it is opened, or that asks for a sign-in.
+_DOES_SOMETHING = re.compile(
+    r"(add|basket|book now|buy|cart|checkout|compare|delete|download|edit|flag|follow|hide|like|"
+    r"log[ _-]?(in|out)|order|pay|remove|reply|report|save|share|sign[ _-]?(in|out|up)|subscribe|"
+    r"unsubscribe|(up|down)?vote|wishlist)(?![a-z])", re.IGNORECASE)
 
 Row = dict[str, Cell]
 
@@ -462,18 +469,13 @@ async def _read_text(job: Job, names: list[str], text: str, alone: bool) -> list
     return found
 
 
-def _facts(job: Job, names: list[str], group: Group) -> tuple[Row, Row]:
-    """What a page states under the asked names, and apart from it the bare addresses.
-
-    Sites like to state the address of a licence, for one. That is only the value of a column
-    that asks for a link or a picture, or when the page says nothing better.
+def _facts(names: list[str], group: Group) -> tuple[Row, Row]:
+    """What a page states under the asked names, and apart from it the bare addresses that
+    stand where words are wanted. Those only count when the page says nothing better.
     """
-    wants = {c["name"] for c in job.columns
-             if _ASKS_FOR_LINK.search(f"{c['name']} {c['description']}")
-             or _PICTURE.search(c["name"])}
     row = {n: group.rows[0][k] for n, k in by_name(names, group).items()}
     bare = {n: c for n, c in row.items()
-            if n not in wants and re.match(r"https?://\S+$", c.value)}
+            if _WANTS_WORDS.search(n) and re.match(r"https?://\S+$", c.value)}
     return {n: c for n, c in row.items() if n not in bare}, bare
 
 
@@ -483,7 +485,7 @@ async def _one(job: Job, page: Page, text: str) -> tuple[list[Row], str]:
     addresses: Row = {}
     for group in page.one:
         said |= {k: c for k, c in group.rows[0].items() if k not in said}
-        stated, bare = _facts(job, [n for n in job.names if n not in row], group)
+        stated, bare = _facts([n for n in job.names if n not in row], group)
         row, addresses = row | stated, bare | addresses
     said = {k: c for k, c in said.items() if c not in addresses.values()}
     missing = [n for n in job.names if n not in row]
@@ -505,6 +507,13 @@ async def _one(job: Job, page: Page, text: str) -> tuple[list[Row], str]:
     return [row], found_in
 
 
+def _acts(words: str, to: str) -> bool:
+    """Whether a link does something, by its words or by a part of its address."""
+    parts = re.split(r"[/&=?]", unquote("?".join(urlsplit(to)[2:4])))
+    return bool(_DOES_SOMETHING.match(words)) or any(
+        _DOES_SOMETHING.fullmatch(p.rpartition(".")[0] or p) for p in parts)
+
+
 def own_page(row: Row, first: str, page: Page) -> str | None:
     """Where the row's name leads, when it leads to one place."""
     if first not in row:
@@ -518,6 +527,8 @@ def own_page(row: Row, first: str, page: Page) -> str | None:
         # same words, so the smallest part around them counts.
         around = [(len(beside), beside[f"{k} @href"].value) for g in page.groups
                   for k in _buttons(g) for beside in g.rows if f"{k} @href" in beside
+                  and beside[f"{k} @href"].value not in page.not_to_follow
+                  and not _acts(beside[k].value, beside[f"{k} @href"].value)
                   and said <= {c.value for c in beside.values()}]
         entry = {to for size, to in around if size == min(around)[0]}
     if len(entry) == 1:
@@ -527,22 +538,46 @@ def own_page(row: Row, first: str, page: Page) -> str | None:
     return found.value if found else None
 
 
+def _is_about(name: str, page: Page, text: str) -> bool:
+    """Whether the page behind a row is that of the row's thing.
+
+    A page that only mentions it, such as a sign-in page or a list of all plans, is not.
+    """
+    def words(said: str) -> list[str]:
+        every = re.findall(r"\w+", said.lower())
+        return [w for w in every if len(w) > 1 and not w.isdigit()] or every
+
+    asked, subjects = words(name), [c.value for c in _subjects(page)]
+    if not subjects:
+        return len(asked) > 1 and _alike_text(name) in _alike_text(text)
+    for subject in subjects:
+        # "Ada Lovelace | Our people", "http 1.7.0", "The Works of Ada: A Biography"
+        for part in [subject, *re.split(r"\s+[|\u00b7\u2022\u2013\u2014-]\s+|:\s", subject)]:
+            said = words(part)
+            both = len(set(asked) & set(said))
+            if len(asked) == 1:
+                if said[:1] == asked:
+                    return True
+            elif both >= 0.8 * min(len(set(asked)), len(set(said))) and (
+                    2 * both > len(set(asked)) or said[:1] == asked[:1]):
+                return True
+    return False
+
+
 async def more_of(job: Job, site: str, name: str, names: Iterable[str], page: Page,
                   text: str) -> Row | None:
     """The columns ``names`` from the page behind a row, or None when it is about another thing.
 
     Pages of one site are alike, so what the model said about the first ones holds for the rest.
     """
-    said = Cell(name, name)
-    if not any(same_thing(said, c) for c in _subjects(page)) and _alike_text(
-            name) not in _alike_text(text):
+    if not _is_about(name, page, text):
         return None
     row: Row = {}
     facts: Row = {}
     addresses: Row = {}
     for group in page.one:
         facts |= {k: c for k, c in group.rows[0].items() if k not in facts}
-        stated, bare = _facts(job, [n for n in names if n not in row], group)
+        stated, bare = _facts([n for n in names if n not in row], group)
         row, addresses = row | stated, bare | addresses
     facts = {k: c for k, c in facts.items() if c not in addresses.values()}
     known = job.facts.setdefault(site, {})

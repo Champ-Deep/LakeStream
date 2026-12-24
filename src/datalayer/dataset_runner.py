@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 from itertools import zip_longest
 from typing import Any
 from urllib.parse import urlsplit
@@ -125,6 +126,14 @@ async def run_next() -> bool:
     return True
 
 
+def _untracked(url: str) -> str:
+    """The address without what only says which link was clicked."""
+    parts = urlsplit(url)
+    return parts._replace(query="&".join(
+        p for p in parts.query.split("&")
+        if not re.match(r"(utm_\w+|ref|ref_\w+|fbclid|gclid|source|pos|position)=", p))).geturl()
+
+
 class _Run:
     def __init__(self, dataset: Any) -> None:
         self.dataset = dataset
@@ -148,7 +157,11 @@ class _Run:
             opened = False
             while self.limit != "rows" or self.dataset["open_rows"]:
                 if loop.time() >= end:
-                    self.limit = "time"
+                    # The lists can be complete, with only pages behind their rows left.
+                    lists = await pool.fetchval(
+                        "SELECT EXISTS (SELECT FROM dataset_pages WHERE dataset_id = $1 "
+                        "AND status = 'waiting' AND found_by <> 'row')", self.id)
+                    self.limit = "time" if lists else self.limit or "row_pages"
                     break
                 waiting = await pool.fetch(
                     "SELECT * FROM dataset_pages WHERE dataset_id = $1 AND status = 'waiting' "
@@ -359,7 +372,7 @@ class _Run:
                 at = self.leads_to.pop(id(row), None)
                 # Two entries that look the same but lead to different pages are two things.
                 same = key_hash(json.dumps(
-                    [c and c["value"] for c in cells.values()] + ([at] if at else [])))
+                    [c and c["value"] for c in cells.values()] + ([_untracked(at)] if at else [])))
                 if await conn.fetchval(
                         "INSERT INTO dataset_rows (dataset_id, page_id, cells, found_in, row_hash, "
                         "own_page) VALUES ($1, $2, $3, $4, $5, $6) "

@@ -105,7 +105,9 @@ curl -s localhost:8090/api/v1/datasets -H "$A" -H "$J" -H "Idempotency-Key: $(uu
 - Such a value has a `source_url` of its own, next to its words. A value from the list is never replaced.
 - Each page counts for `max_pages`. When that is not enough, `limit_reached` is `row_pages`, and the last rows
   keep their gaps.
-- A page that is not about the row, such as a sign-in page, fills nothing and says `other_page`.
+- The title or heading of the page has to name the row. Any other page, such as a sign-in page, fills nothing
+  and says `other_page`.
+- Links that do something, such as "Add to cart", and links marked `nofollow` beside the name are not opened.
 - What the model finds on the first pages of a site is used for the others, so these go faster.
 - A long text, such as a biography, is cut after 1,000 characters.
 

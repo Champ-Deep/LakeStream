@@ -97,6 +97,9 @@ async def test_the_row_limit_does_not_stop_their_pages(shop, collect, see):  # n
 
 @pytest.mark.parametrize("page, problem", [
     ("<h1>Sign in</h1><dl><dt>Seats</dt><dd>7</dd></dl>", "other_page"),
+    (own("Enterprise", Seats="900") + "<p>Enterprise replaces our Basic plan.</p>", "other_page"),
+    (own("All plans", Seats="7") + "<p>Basic, Pro and Team</p>", "other_page"),
+    (own("Sign in to see Basic", Seats="7"), "other_page"),
     ("<h1>Basic</h1><p>Our smallest plan.</p>", "no_rows"), (404, "not_found"),
     (403, "blocked")])
 async def test_a_page_that_does_not_help_leaves_a_gap(  # noqa: F811
@@ -272,3 +275,51 @@ def test_a_name_in_a_section_leads_to_its_own_page():
         for n in names[:3]]))
     assert [mapping.own_page({"Name": Cell(n, n)}, "Name", page) for n in names] == [
         f"{SHOP}/people/{n.lower()}" for n in names]
+
+
+@pytest.mark.parametrize("name, title, ours", [
+    ("Go", "Let us go on", False), ("Go", "Go | Languages", True), ("http", "http 1.7.0", True),
+    ("Basic plan", "Plan", False), ("Basic yearly plan", "Plans", False),
+    ("Team plan", "Basic plan", False), ("John V. Roos", "John Roos Bio | Company", True),
+    ("A Light in the ...", "A Light in the Attic | Books", True), ("httpx library", "httpx", True)])
+def test_whose_page_it_is(name, title, ours):
+    page = read(f"<title>{title}</title><p>{name}</p>", LIST)
+    assert mapping._is_about(name, page, name) is ours
+
+
+@pytest.mark.parametrize("words, to, rel", [
+    ("Add to cart", "/plans/{}", ""), ("More", "/cart?add={}", ""), ("More", "/{}/delete", ""),
+    ("Vote", "/vote?id={}", ""), ("Details", "/plans/{}", "nofollow"), ("Sign in", "/in/{}", "")])
+def test_links_that_do_something_are_not_opened(words, to, rel):
+    page = read("<main>" + "".join(
+        f"<div><h3>{n}</h3><p>From $5</p><a rel='{rel}' href='{to.format(n)}'>{words}</a></div>"
+        for n in ("Basic", "Pro", "Team")) + "</main>", LIST)
+    assert mapping._buttons(page.groups[0])
+    assert mapping.own_page({"Plan": Cell("Pro", "")}, "Plan", page) is None
+
+
+async def test_a_link_that_only_counts_clicks_is_the_same_page(shop, collect, see):  # noqa: F811
+    shop.pages[LIST] = table((link("Basic"), "$5"), (link("Pro"), "$9"), (link("Team"), "$20"),
+                             more='<a rel="next" href="/plans?page=2">Next</a>')
+    shop.pages[f"{LIST}?page=2"] = table((link("Basic", "/plans/basic?ref=2"), "$5"),
+                                         (link("Max"), "$99"))
+    rows = await see(await collect(), "/rows")
+    assert values(rows, "Plan") == ["Basic", "Pro", "Team", "Max"]
+
+
+async def test_out_of_time_with_complete_lists_only_leaves_gaps(  # noqa: F811
+        pool, shop, collect, see, monkeypatch):  # noqa: F811
+    given = await collect()
+    await pool.execute("UPDATE datasets SET status = 'queued' WHERE id = $1::uuid", given)
+    await pool.execute("UPDATE dataset_pages SET status = 'waiting' WHERE found_by = 'row'")
+    monkeypatch.setattr(dataset_runner, "MAX_SECONDS", 0)
+    assert await dataset_runner.run_next()
+    assert (await see(given))["limit_reached"] == "row_pages"
+
+
+async def test_a_stated_address_needs_no_model(monkeypatch):
+    monkeypatch.setattr(mapping.model, "configured", lambda: False)
+    page = read(own("Pack", Repository="https://git.example/x/y"), LIST)
+    job = mapping.Job("Packages", [{"name": "Repository", "description": ""}], False)
+    row = await mapping.more_of(job, "s", "Pack", ["Repository"], page, "Pack")
+    assert row["Repository"].value == "https://git.example/x/y"

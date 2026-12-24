@@ -553,6 +553,8 @@ class Page:
     next_url: str | None
     # How many rows the tables have, for each set of columns. Not all of them are in groups.
     sizes: Counter[tuple[str, ...]] = field(default_factory=Counter)
+    # Addresses that the site asks programs not to follow.
+    not_to_follow: set[str] = field(default_factory=set)
 
 
 def _filters(tree: HTMLParser) -> list[Node]:
@@ -608,6 +610,8 @@ def read(html: str, url: str) -> Page:
     base_tag = tree.css_first("base[href]")
     base = (_link(base_tag.attributes.get("href") or "", url) if base_tag else None) or url
     next_url = _next_link(tree, base, url)
+    not_to_follow = {to for a in tree.css('a[rel~="nofollow"]')
+                     if (to := _link(a.attributes.get("href") or "", base))}
     data = _page_data(tree, base)
     about_it: dict[str, Cell] = {}
     for tag, name in (("title", "page title"), ("h1", "main heading")):
@@ -641,7 +645,7 @@ def read(html: str, url: str) -> Page:
     many = [g for _, g in data if len(g.rows) > 1]
     groups = (many[:2] + tables + _lists(tree, base))[:MAX_GROUPS]
     return Page(groups, [Group("facts", [row]) for row in (about_it, facts) if row], next_url,
-                sizes)
+                sizes, not_to_follow)
 
 
 def _tokens(text: str) -> set[str]:

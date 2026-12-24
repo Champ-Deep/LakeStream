@@ -1026,7 +1026,7 @@ components:
         limit_reached:
           type: [string, "null"]
           enum: [pages, rows, time, row_pages, null]
-          description: "The limit that stopped it, when there may be more to find. row_pages: the lists were read, but max_pages was reached before every row's own page was opened."
+          description: "The limit that stopped it, when there may be more to find. row_pages: the lists were read, but max_pages or the two hours ended before every row's own page was opened."
         pages: { type: integer, description: Pages found so far. }
         pages_read: { type: integer }
         pages_failed: { type: integer }
