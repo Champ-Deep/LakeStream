@@ -23,7 +23,8 @@ from src.datalayer.db import close_pool, get_pool, write_audit
 
 PREFIX = "dl_live_"
 PRODUCTS = ("harbinger", "champsets")
-SCOPES = ("pages:read", "search:read", "lookups:read", "lookups:write", "spend:read")
+SCOPES = ("pages:read", "search:read", "lookups:read", "lookups:write", "spend:read",
+          "sources:read", "records:write")
 
 
 @dataclass(frozen=True)

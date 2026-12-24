@@ -74,6 +74,17 @@ How the money is counted:
   both pay.
 - An error here is never a reason to call Treg directly, or the cap means nothing.
 
+## Wrong records and health scores
+
+`POST /api/v1/record-reports` takes a hard bounce or a wrong person, by `lookup_id` or
+by `address_uid` (a hash, so the address is not sent again). Every stored answer with
+that address is flagged for all products and never given again. If a provider sells the
+same address later, the new answer arrives flagged. The hash is kept for that.
+
+`GET /api/v1/sources` gives each source a score from 0 to 100 over 7 days: the share of
+usable answers times the share not reported wrong. Under 20 calls there is no score.
+Dead links and missing pages do not count against a source.
+
 ## Rules it keeps
 
 - An address outside the public web is refused (`src/utils/egress.py`).

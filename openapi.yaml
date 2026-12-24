@@ -18,6 +18,8 @@ tags:
     description: Pages and search.
   - name: Paid data
     description: Contact and company data that costs money, under a spend cap.
+  - name: Data quality
+    description: Health of the sources and reports of wrong records.
 
 paths:
   /api/v1/pages/fetch:
@@ -174,6 +176,7 @@ paths:
                 status: done
                 found: true
                 output: { email: asha.rao@acme.example, confidence: 0.94, first_name: Asha, last_name: Rao, verified: true }
+                flagged: null
                 problem: null
                 source: provider-a
                 from_cache: false
@@ -215,6 +218,7 @@ paths:
                 status: done
                 found: true
                 output: { email: asha.rao@acme.example, confidence: 0.94, first_name: Asha, last_name: Rao, verified: true }
+                flagged: null
                 problem: null
                 source: provider-a
                 from_cache: false
@@ -250,6 +254,100 @@ paths:
                 monthly: { cap_usd: 50, spent_usd: 9.8, reserved_usd: 0.1, left_usd: 40.1, resets_at: "2027-01-01T00:00:00Z" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /api/v1/sources:
+    get:
+      operationId: listSources
+      tags: [Data quality]
+      summary: Health score of each place answers come from
+      description: >-
+        Over the last 7 days (UTC). The score is the share of calls that gave a usable
+        answer, times the share of answers not reported wrong. It is null under 20 calls.
+      x-scope: sources:read
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: cursor, in: query, description: next_cursor of the page before., schema: { type: string, maxLength: 300 } }
+      responses:
+        "200":
+          description: The sources, by type and name.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Sources" }
+              example:
+                data:
+                  - { type: lookup, name: provider-a, calls: 40, usable: 30, reported_wrong: 3, score: 68 }
+                  - { type: page, name: direct, calls: 12, usable: 11, reported_wrong: 0, score: null }
+                next_cursor: null
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/Internal" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+
+  /api/v1/record-reports:
+    post:
+      operationId: createRecordReport
+      tags: [Data quality]
+      summary: Report a bounced address or a wrong person
+      description: >-
+        Flags every stored answer with that address, for all products. A flagged answer
+        is not given again, and the source's score drops. Only these two problems are
+        taken. Never report replies, meetings or opens here.
+      x-scope: records:write
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Your own id for this report. The same key and body again changes nothing.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+          example: evt_01JFV8Q4ZT
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [problem]
+              description: Give either lookup_id or address_uid.
+              properties:
+                problem: { $ref: "#/components/schemas/RecordProblem" }
+                lookup_id: { type: [string, "null"], format: uuid, description: One of your own lookups. }
+                address_uid:
+                  type: [string, "null"]
+                  pattern: "^per_[0-9a-f]{32}$"
+                  description: >-
+                    The address without sending it: per_ and the first 32 hex characters of the
+                    SHA-256 of em: and the address, trimmed and in lower case.
+            example: { problem: hard_bounce, address_uid: per_e35ebda5499ae225fc8d48957d624c1c }
+      responses:
+        "201":
+          description: The report is stored, also when no stored answer has that address.
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+            Idempotent-Replayed: { $ref: "#/components/headers/IdempotentReplayed" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RecordReport" }
+              example:
+                id: 0d4b6f0e-2a55-4b0c-8a86-3f1a5d1c9e77
+                problem: hard_bounce
+                lookup_id: null
+                address_uid: per_e35ebda5499ae225fc8d48957d624c1c
+                lookups_flagged: 1
+                created_at: "2026-12-23T10:15:02Z"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "413": { $ref: "#/components/responses/TooLarge" }
+        "422": { $ref: "#/components/responses/KeyReused" }
         "429": { $ref: "#/components/responses/RateLimited" }
         "500": { $ref: "#/components/responses/Internal" }
         "503": { $ref: "#/components/responses/Unavailable" }
@@ -398,7 +496,7 @@ components:
       enum: [person, company, person_email, email_check, phone]
     Lookup:
       type: object
-      required: [id, kind, status, found, output, problem, source, from_cache, cost_usd, reserved_usd, created_at, fetched_at]
+      required: [id, kind, status, found, output, flagged, problem, source, from_cache, cost_usd, reserved_usd, created_at, fetched_at]
       properties:
         id: { type: string }
         kind: { $ref: "#/components/schemas/LookupKind" }
@@ -413,6 +511,10 @@ components:
             person_email: email, confidence, first_name, last_name, verified.
             email_check: valid, status, score.
             phone: phone, line_type, country_code.
+        flagged:
+          type: [string, "null"]
+          enum: [hard_bounce, wrong_person, null]
+          description: Set when this answer was reported wrong. Do not use it.
         problem:
           type: [string, "null"]
           enum: [over_max_cost, opted_out, provider_refused, provider_error, unreachable, settled_by_person, null]
@@ -423,6 +525,36 @@ components:
         reserved_usd: { type: number, minimum: 0, description: Held against the cap until the charge is known. }
         created_at: { $ref: "#/components/schemas/Timestamp" }
         fetched_at: { anyOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }
+    RecordProblem:
+      type: string
+      enum: [hard_bounce, wrong_person]
+    RecordReport:
+      type: object
+      required: [id, problem, lookup_id, address_uid, lookups_flagged, created_at]
+      properties:
+        id: { type: string }
+        problem: { $ref: "#/components/schemas/RecordProblem" }
+        lookup_id: { type: [string, "null"] }
+        address_uid: { type: [string, "null"] }
+        lookups_flagged: { type: integer, minimum: 0, description: How many of your own lookups it flagged. }
+        created_at: { $ref: "#/components/schemas/Timestamp" }
+    Sources:
+      type: object
+      required: [data, next_cursor]
+      properties:
+        data:
+          type: array
+          items:
+            type: object
+            required: [type, name, calls, usable, reported_wrong, score]
+            properties:
+              type: { type: string, enum: [lookup, page, search] }
+              name: { type: string }
+              calls: { type: integer, minimum: 0 }
+              usable: { type: integer, minimum: 0 }
+              reported_wrong: { type: integer, minimum: 0 }
+              score: { type: [integer, "null"], minimum: 0, maximum: 100 }
+        next_cursor: { type: [string, "null"] }
     SpendPart:
       type: object
       required: [cap_usd, spent_usd, reserved_usd, left_usd, resets_at]

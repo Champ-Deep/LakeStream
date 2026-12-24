@@ -13,18 +13,18 @@ from collections import deque
 from collections.abc import Awaitable, Callable
 from decimal import Decimal
 from typing import Annotated, Any, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import asyncpg
 import structlog
-from fastapi import Depends, FastAPI, Header, Request, Response
+from fastapi import Depends, FastAPI, Header, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.exceptions import HTTPException
 
 from src.config.settings import get_settings
-from src.datalayer import lookups, service
+from src.datalayer import health, lookups, service
 from src.datalayer.db import NotConfiguredError, get_pool, write_audit
 from src.datalayer.errors import ApiError
 from src.datalayer.keys import Key, find_key
@@ -224,3 +224,32 @@ async def get_lookup(
 @v1.get("/spend", operation_id="getSpend")
 async def get_spend(key: Annotated[Key, Depends(Scope("spend:read"))]) -> dict[str, Any]:
     return await service.get_spend(key.product)
+
+
+@v1.get("/sources", operation_id="listSources")
+async def list_sources(
+    _: Annotated[Key, Depends(Scope("sources:read"))],
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
+    cursor: Annotated[str, Query(max_length=300)] = "",
+) -> dict[str, Any]:
+    return await health.list_sources(limit, cursor)
+
+
+class RecordReport(_Body):
+    problem: Literal["hard_bounce", "wrong_person"]
+    lookup_id: UUID | None = None
+    address_uid: Annotated[str, Field(pattern=r"^per_[0-9a-f]{32}$")] | None = None
+
+
+@v1.post("/record-reports", operation_id="createRecordReport", status_code=201)
+async def create_record_report(
+    body: RecordReport, request: Request, response: Response,
+    key: Annotated[Key, Depends(Scope("records:write"))],
+    idempotency_key: Annotated[str | None, Header()] = None,
+) -> dict[str, Any]:
+    report, replayed = await health.report(
+        key, body.problem, body.lookup_id, body.address_uid,
+        _idempotency_key(idempotency_key), request.state.request_id)
+    if replayed:
+        response.headers["Idempotent-Replayed"] = "true"
+    return report
