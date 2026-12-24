@@ -48,6 +48,8 @@ def _numbers(values: list[str]) -> tuple[list[float | int | None], str] | None:
     if len(signs) != 1:  # nothing in it, or prices in two currencies
         return None
     sign, percent = signs.pop()
+    if set(sign) & set("<>~#≈≤≥≦≧"):  # below 5 is not 5
+        return None
     if len(lengths) > 1 and not (sign or percent):  # 3.9 and 3.10 are versions
         return None
     shown = ("#,##0" if grouped else "0") + ("." + "0" * places if places else "") + percent
