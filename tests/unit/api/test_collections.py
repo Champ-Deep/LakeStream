@@ -270,6 +270,12 @@ async def test_the_excel_file_has_numbers_and_the_proof_of_each_value(ann, layer
         (["$5", "Ask us"], None),
         (["1.234"], None),  # over a thousand in half of the world
         (["1.299,00"], None),
+        (["0,500", "1,250"], None),
+        (["3.9", "3.10"], None),  # versions
+        (["4.5", "4"], [4.5, 4]),
+        (["$1.5", "$1.25"], [1.5, 1.25]),
+        (["\u22123.2%", "\u22121.0%"], [-0.032, -0.01]),  # a real minus sign
+        (["-$5"], None),
         (["00501", "10001"], None),  # a postcode
         (["+91 80 4000 1234"], None),
         (["1234567890123456"], None),  # Excel keeps 15 digits

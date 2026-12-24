@@ -15,7 +15,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 _LONGEST = 32_000  # characters; Excel refuses a cell of more than 32,767
 _NUMBER = re.compile(
-    r"([^\w\s.,+\-]{0,3})\s?(-?)(\d{1,3}(?:,\d{3})+|\d{1,15})(\.\d{1,6})?\s?(%?)"
+    r"([^\w\s.,+\-\u2212]{0,3})\s?([-\u2212]?)(\d{1,3}(?:,\d{3})+|\d{1,15})(\.\d{1,6})?\s?(%?)"
 )
 
 
@@ -26,6 +26,7 @@ def _numbers(values: list[str]) -> tuple[list[float | int | None], str] | None:
     """
     found: list[float | int | None] = []
     signs: set[tuple[str, str]] = set()
+    lengths: set[int] = set()
     places, grouped = 0, False
     for value in values:
         if not value.strip():
@@ -35,17 +36,20 @@ def _numbers(values: list[str]) -> tuple[list[float | int | None], str] | None:
         if not match:
             return None
         sign, minus, whole, decimals, percent = match.groups(default="")
-        # 007 is a code. 1.234 is over a thousand in half of the world.
-        if re.match(r"0\d", whole) or len(decimals) == 4 and "," not in whole:
+        # 007 is a code. 0,500 is a half, and 1.234 over a thousand, in half of the world.
+        if re.match(r"0[\d,]", whole) or len(decimals) == 4 and "," not in whole:
             return None
         signs.add((sign, percent))
+        lengths |= {len(decimals)} if decimals else set()
         places, grouped = max(places, len(decimals) - 1), grouped or "," in whole
-        number = float(minus + whole.replace(",", "") + decimals)
+        number = float(("-" if minus else "") + whole.replace(",", "") + decimals)
         number = number / 100 if percent else number
         found.append(number if decimals or percent else int(number))
     if len(signs) != 1:  # nothing in it, or prices in two currencies
         return None
     sign, percent = signs.pop()
+    if len(lengths) > 1 and not (sign or percent):  # 3.9 and 3.10 are versions
+        return None
     shown = ("#,##0" if grouped else "0") + ("." + "0" * places if places else "") + percent
     if sign and not set(sign) & set('"\\'):
         shown = f'"{sign}"{shown}'
