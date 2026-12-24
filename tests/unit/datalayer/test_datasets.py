@@ -30,6 +30,7 @@ def web(monkeypatch):
 
     class Site:
         pages: dict = {}
+        scripted: dict = {}  # what a browser sees, where that is something else
         read: list = []
         wait = None
 
@@ -39,16 +40,19 @@ def web(monkeypatch):
             if Site.wait:
                 await Site.wait.wait()
             page = Site.pages.get(url, 0)
+            tier = ScrapingTier.PLAYWRIGHT if known.get("start") else ScrapingTier.LIGHTPANDA
+            if known.get("start"):
+                page = Site.scripted.get(url, page)
             return {"markdown": page if isinstance(page, str) else "", "metadata": {},
                     "status_code": 200 if isinstance(page, str) else page, "engine": None,
                     "blocked": page == 403, "html": page if isinstance(page, str) else "",
-                    "tier_used": ScrapingTier.LIGHTPANDA.value}
+                    "tier_used": tier.value}
 
     async def check(url):
         if "inside" in url:
             raise UnsafeURLError("private")
 
-    Site.pages, Site.read, Site.wait = {}, [], None
+    Site.pages, Site.scripted, Site.read, Site.wait = {}, {}, [], None
     monkeypatch.setattr("src.services.scraper.ScraperService", Site)
     monkeypatch.setattr(datasets, "ensure_safe_url", check)
     monkeypatch.setattr(dataset_runner, "ensure_safe_url", check)
@@ -127,6 +131,27 @@ async def test_searches_take_turns_up_to_the_limit(client, web, engine, make, se
     await dataset_runner.run_next()
     done = await see(given)
     assert (done["status"], done["problem"]) == ("failed", "search_unavailable")
+
+
+@pytest.mark.parametrize("scripted, prices, times", [
+    ("$5", ["$5"] * 3, 2),
+    ("", [None] * 3, 2),  # the page has no prices
+    (403, [None] * 3, 2),  # the browser is refused: what was read stays
+])
+async def test_prices_that_a_script_fills_in_are_read_with_a_browser(
+        web, make, see, scripted, prices, times):
+    at = "https://shop.example/plans"
+
+    def page(price):
+        return table(*((name, price) for name in ("Basic", "Pro", "Team")))
+
+    web.pages = {at: page("")}
+    web.scripted = {at: page(scripted) if isinstance(scripted, str) else scripted}
+    given = (await make()).json()["id"]
+    await dataset_runner.run_next()
+    rows = (await see(given, "/rows"))["data"]
+    assert [(r["cells"].get("Price") or {}).get("value") for r in rows] == prices
+    assert web.read == [at] * times
 
 
 async def test_the_row_limit_stops_it(web, make, see):

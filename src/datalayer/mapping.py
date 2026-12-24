@@ -175,6 +175,18 @@ def _belongs(row: Row, many: list[Row], page: Page) -> bool:
     return any(all(agree(c.value, r[n].value) for n, c in row.items() if n in r) for r in many)
 
 
+def awaited(names: list[str], page: Page) -> set[str]:
+    """Asked columns that a table of the page has, but with a value in few rows or none.
+
+    Most often a script fills them in, such as a price in the reader's own currency.
+    """
+    def words(text: str) -> set[str]:
+        return set(re.findall(r"[^\W_]{3,}", text.lower()))
+
+    return {n for g in page.groups if g.kind == "table" and len(g.rows) >= MANY
+            for c in g.names if c not in g.keys for n in names if words(n) & words(c)}
+
+
 def _mostly_empty(names: list[str], group: Group) -> dict[str, str]:
     """Columns that the table has under the asked name, but with a value in few rows or none."""
     has = {_word(c): c for c in group.names if c not in group.keys}
