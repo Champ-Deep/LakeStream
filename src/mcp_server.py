@@ -421,6 +421,7 @@ async def list_templates() -> str:
 
 @mcp.tool()
 async def extract_youtube_transcript(
+    ctx: Context,
     url: str,
     languages: list[str] | None = None,
     include_timestamps: bool = True,
@@ -457,18 +458,15 @@ async def extract_youtube_transcript(
             }
         )
 
-    # Get proxy URL from org settings (needed on cloud hosts where YouTube blocks IPs)
+    # The proxy from the caller's own settings (needed on cloud hosts where YouTube blocks IPs)
     proxy_url = None
     try:
         from src.db.pool import get_pool
 
+        org_id = (await _caller(ctx)).org_id
         pool = await get_pool()
-        org_id = await pool.fetchval("SELECT id FROM organizations WHERE slug = 'default'")
-        if org_id:
-            raw_proxy = await pool.fetchval(
-                "SELECT proxy_url FROM organizations WHERE id = $1", org_id
-            )
-            proxy_url = raw_proxy or None
+        proxy_url = await pool.fetchval(
+            "SELECT proxy_url FROM organizations WHERE id = $1", org_id) or None
     except Exception:
         pass  # proceed without proxy if DB lookup fails
 
