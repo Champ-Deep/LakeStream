@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.exceptions import HTTPException
 
 from src.config.settings import get_settings
-from src.datalayer import health, lookups, service, webhooks
+from src.datalayer import datasets, health, lookups, service, webhooks
 from src.datalayer.db import NotConfiguredError, get_pool, write_audit
 from src.datalayer.errors import ApiError
 from src.datalayer.keys import Key, find_key
@@ -181,14 +181,19 @@ class Body(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+Address = Annotated[
+    str, Field(min_length=1, max_length=4000, pattern=r"^\s*[Hh][Tt][Tt][Pp][Ss]?://")]
+SearchText = Annotated[str, Field(min_length=2, max_length=400, pattern=r"\S")]
+
+
 class PageFetch(Body):
-    url: Annotated[str, Field(min_length=1, max_length=4000, pattern=r"^\s*[Hh][Tt][Tt][Pp][Ss]?://")]
+    url: Address
     max_chars: Annotated[int, Field(ge=1, le=service.MAX_TEXT)] = 20_000
     fresh: bool = False
 
 
 class Search(Body):
-    query: Annotated[str, Field(min_length=2, max_length=400, pattern=r"\S")]
+    query: SearchText
     limit: Annotated[int, Field(ge=1, le=50)] = 10
     language: Annotated[str, Field(pattern=r"^[a-z]{2}(-[A-Z]{2})?$")] | None = None
     fresh: bool = False
@@ -268,6 +273,89 @@ async def list_sources(
     cursor: Annotated[str, Query(max_length=300, pattern=health.CURSOR)] = "",
 ) -> dict[str, Any]:
     return await health.list_sources(limit, cursor)
+
+
+class DatasetPlan(Body):
+    task: Annotated[str, Field(min_length=3, max_length=2000, pattern=r"\S")]
+
+
+class Column(Body):
+    name: Annotated[str, Field(min_length=1, max_length=60, pattern=r"\S")]
+    description: Annotated[str, Field(max_length=300)] = ""
+
+
+class DatasetCreate(DatasetPlan):
+    name: Annotated[str, Field(min_length=1, max_length=120)] | None = None
+    columns: Annotated[list[Column], Field(min_length=1, max_length=20)]
+    urls: Annotated[list[Address], Field(max_length=200)] = []
+    searches: Annotated[list[SearchText], Field(max_length=10)] = []
+    one_row_per_page: bool = False
+    follow_pages: bool = True
+    max_pages: Annotated[int, Field(ge=1, le=200)] = 20
+    max_rows: Annotated[int, Field(ge=1, le=2000)] = 200
+
+
+Limit = Annotated[int, Query(ge=1, le=200)]
+Cursor = Annotated[str, Query(max_length=300)]
+
+
+@v1.post("/dataset-plans", operation_id="planDataset")
+async def plan_dataset(
+    body: DatasetPlan, _: Annotated[Key, Depends(Scope("datasets:write"))],
+) -> dict[str, Any]:
+    return await datasets.plan(body.task)
+
+
+@v1.post("/datasets", operation_id="createDataset", status_code=202)
+async def create_dataset(
+    body: DatasetCreate, request: Request, response: Response,
+    key: Annotated[Key, Depends(Scope("datasets:write"))],
+    idempotency_key: Annotated[str | None, Header()] = None,
+) -> dict[str, Any]:
+    dataset, replayed = await datasets.create(
+        key, body.model_dump(), idempotency_key_of(idempotency_key), request.state.request_id)
+    if replayed:
+        response.headers["Idempotent-Replayed"] = "true"
+    return dataset
+
+
+@v1.get("/datasets", operation_id="listDatasets")
+async def list_datasets(
+    key: Annotated[Key, Depends(Scope("datasets:read"))], limit: Limit = 50, cursor: Cursor = "",
+) -> dict[str, Any]:
+    return await datasets.list_all(key, limit, cursor)
+
+
+@v1.get("/datasets/{id}", operation_id="getDataset")
+async def get_dataset(
+    id: str, key: Annotated[Key, Depends(Scope("datasets:read"))],
+) -> dict[str, Any]:
+    return await datasets.get(key, id)
+
+
+@v1.get("/datasets/{id}/rows", operation_id="listDatasetRows")
+async def list_dataset_rows(
+    id: str, key: Annotated[Key, Depends(Scope("datasets:read"))],
+    limit: Limit = 50, cursor: Cursor = "",
+) -> dict[str, Any]:
+    return await datasets.rows(key, id, limit, cursor)
+
+
+@v1.get("/datasets/{id}/pages", operation_id="listDatasetPages")
+async def list_dataset_pages(
+    id: str, key: Annotated[Key, Depends(Scope("datasets:read"))],
+    limit: Limit = 50, cursor: Cursor = "",
+) -> dict[str, Any]:
+    return await datasets.pages(key, id, limit, cursor)
+
+
+@v1.post("/datasets/{id}/cancel", operation_id="cancelDataset")
+async def cancel_dataset(
+    id: str, request: Request, key: Annotated[Key, Depends(Scope("datasets:write"))],
+    idempotency_key: Annotated[str | None, Header()] = None,
+) -> dict[str, Any]:
+    idempotency_key_of(idempotency_key)  # a repeat finds it cancelled and changes nothing
+    return await datasets.cancel(key, id, request.state.request_id)
 
 
 class RecordReport(Body):

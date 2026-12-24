@@ -41,7 +41,7 @@ def site(monkeypatch):
         known: list[dict] = []  # what was already known about the site, for each call
         answer: dict = {}
 
-        async def scrape(self, url, proxy_available=None, **known):
+        async def scrape(self, url, proxy_available=None, keep_html=False, **known):
             assert proxy_available is False  # the paid proxy stays out
             Site.calls.append(url)
             Site.known.append(known)

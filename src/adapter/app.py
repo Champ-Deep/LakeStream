@@ -35,7 +35,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from src.adapter import champset
 from src.api.routes.champset import FetchInput, RowsInput
 from src.config.settings import get_settings
-from src.datalayer import mcp
+from src.datalayer import dataset_runner, mcp
 from src.datalayer.api import v1
 from src.datalayer.db import close_pool
 from src.datalayer.lookups import clear_old_answers, collect_pending
@@ -46,9 +46,9 @@ OPENAPI = Path(__file__).parents[2] / "openapi.yaml"
 
 
 async def _hourly() -> None:
-    """Settle slow lookups, and take personal data out of answers older than 30 days."""
+    """Settle slow lookups, and clear answers and datasets older than 30 days."""
     while get_settings().data_layer_database_url:
-        for job in (collect_pending, clear_old_answers):
+        for job in (collect_pending, clear_old_answers, dataset_runner.clear_old_datasets):
             try:
                 await job()
             except Exception as e:  # the database may be away; the next hour tries again
@@ -58,10 +58,12 @@ async def _hourly() -> None:
 
 @contextlib.asynccontextmanager
 async def _lifespan(_: FastAPI) -> AsyncIterator[None]:
-    cleaning = asyncio.create_task(_hourly())
+    jobs = [asyncio.create_task(_hourly()), asyncio.create_task(dataset_runner.work())]
     async with mcp.running():
         yield
-    cleaning.cancel()
+    for job in jobs:
+        job.cancel()
+    await asyncio.gather(*jobs, return_exceptions=True)
     await close_pool()
 
 

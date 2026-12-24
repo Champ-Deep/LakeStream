@@ -27,11 +27,13 @@ class ScraperService:
         proxy_available: bool | None = None,
         start: ScrapingTier | None = None,
         engine: str | None = None,
+        keep_html: bool = False,
     ) -> dict[str, Any]:
         """Scrape a page and return Markdown + Metadata.
 
         ``proxy_available=False`` keeps the paid proxy tier out of the chain.
         ``start`` and ``engine`` skip the cheaper ways on a site where they are known to fail.
+        ``keep_html`` adds the page's own HTML.
         """
         domain = re.sub(r"^https?://(www\.)?", "", url).split("/")[0]
 
@@ -77,6 +79,8 @@ class ScraperService:
             "blocked": blocked,
             "engine": result.engine,
         }
+        if keep_html:
+            out["html"] = result.html
         if result.facts:  # visual tier: cited facts travel with the markdown
             out["facts"] = result.facts
         return out

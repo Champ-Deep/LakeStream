@@ -54,16 +54,17 @@ def normalise_url(url: str) -> str:
                        parts.query, ""))
 
 
-async def _read_page(url: str) -> dict[str, Any]:
+async def _read_page(url: str, seconds: float) -> dict[str, Any]:
     """Fetch a page the free ways, cheapest first. Never the paid proxy."""
     from src.services.scraper import ScraperService
 
-    nothing = {"title": None, "text": None, "status_code": None, "source": None}
+    nothing = {"title": None, "text": None, "status_code": None, "source": None, "html": ""}
     host = urlsplit(url).netloc
     known = await site_routes.start_for(host)
     try:
-        async with _fetch_slots(), asyncio.timeout(FETCH_SECONDS):
-            got = await ScraperService().scrape(url, proxy_available=False, **known)
+        async with _fetch_slots(), asyncio.timeout(seconds):
+            got = await ScraperService().scrape(
+                url, proxy_available=False, keep_html=True, **known)
     except TimeoutError:
         return nothing | {"problem": "timeout"}
     status = got["status_code"] or None
@@ -81,6 +82,7 @@ async def _read_page(url: str) -> dict[str, Any]:
         return seen | {"problem": "blocked"}
     if status >= 400:
         return seen | {"problem": "http_error"}
+    seen["html"] = got.get("html") or ""
     text = got["markdown"].replace("\x00", "").strip()[:MAX_TEXT]
     if not text:
         return seen | {"problem": "no_text"}
@@ -92,8 +94,8 @@ async def _read_page(url: str) -> dict[str, Any]:
 _NOT_COUNTED = ("not_found", "unreachable")
 
 
-async def _read_and_count(url: str) -> dict[str, Any]:
-    page = await _read_page(url)
+async def read_and_count(url: str, seconds: float) -> dict[str, Any]:
+    page = await _read_page(url, seconds)
     if page["problem"] not in _NOT_COUNTED:
         # After a timeout the source is not known. The browser is the last and slow step.
         await count_call("page", page["source"] or "browser", page["problem"] is None)
@@ -112,8 +114,14 @@ async def fetch_page(url: str, max_chars: int, fresh: bool) -> dict[str, Any]:
                        "url") from e
     except ValueError as e:
         raise ApiError("invalid_request", "url: this is not a valid address", "url") from e
+
+    async def read() -> dict[str, Any]:
+        page = await read_and_count(url, FETCH_SECONDS)
+        del page["html"]  # only the text is kept
+        return page
+
     page, fetched_at, from_cache = await cached(
-        "page", url, lambda: _read_and_count(url), lambda p: p["problem"] is None, fresh)
+        "page", url, read, lambda p: p["problem"] is None, fresh)
     text = page["text"]
     return {
         "url": url,
