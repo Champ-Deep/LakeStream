@@ -136,9 +136,9 @@ class ScraperService:
 
         # Meta tags
         for m in parser.css("meta"):
-            name = m.attributes.get("name", "").lower()
-            prop = m.attributes.get("property", "").lower()
-            content = m.attributes.get("content", "")
+            name = (m.attributes.get("name") or "").lower()
+            prop = (m.attributes.get("property") or "").lower()
+            content = m.attributes.get("content") or ""
 
             if name == "description":
                 meta["description"] = content
@@ -153,6 +153,6 @@ class ScraperService:
 
         link_canonical = parser.css_first("link[rel='canonical']")
         if link_canonical:
-            meta["canonical"] = link_canonical.attributes.get("href", "")
+            meta["canonical"] = link_canonical.attributes.get("href") or ""
 
         return meta

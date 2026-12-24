@@ -62,7 +62,7 @@ def _position(cursor: str, *kinds: Any) -> list[Any] | None:
     try:
         parts = json.loads(base64.urlsafe_b64decode(cursor))
         return [kind(part) for kind, part in zip(kinds, parts, strict=True)]
-    except (ValueError, TypeError, binascii.Error) as e:
+    except (ValueError, TypeError, AttributeError, binascii.Error) as e:
         raise ApiError("invalid_request", "cursor: this is not a cursor from here",
                        "cursor") from e
 

@@ -876,8 +876,8 @@ components:
               status: { type: string, enum: [waiting, read, failed] }
               problem:
                 type: [string, "null"]
-                enum: [not_found, blocked, http_error, unreachable, no_text, timeout, not_public, no_rows, needs_model, model_failed, null]
-                description: "The first six are the same as for fetchPage. no_rows: it was read and has nothing for these columns. needs_model: reading it needs a language model, and the server has none."
+                enum: [not_found, blocked, http_error, unreachable, no_text, timeout, not_public, no_rows, needs_model, model_failed, unreadable, null]
+                description: "The first six are the same as for fetchPage. no_rows: it was read and has nothing for these columns. needs_model: reading it needs a language model, and the server has none. unreadable: the page is built in a way that cannot be read."
               source: { type: [string, "null"], enum: [direct, browser, hard, null] }
               rows: { type: integer, description: New rows it gave. A row that another page gave too is counted once. }
               fetched_at: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }

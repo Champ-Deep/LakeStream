@@ -53,3 +53,4 @@ CREATE TABLE dataset_rows (
     UNIQUE (dataset_id, row_hash)
 );
 CREATE INDEX dataset_rows_order ON dataset_rows (dataset_id, id);
+CREATE INDEX dataset_rows_page ON dataset_rows (page_id);  -- or taking pages away takes hours

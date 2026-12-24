@@ -15,6 +15,7 @@ from typing import Any
 from urllib.parse import urlsplit
 from uuid import UUID
 
+import asyncpg
 import structlog
 
 from src.config.settings import get_settings
@@ -35,6 +36,7 @@ PAGE_SECONDS = 240  # longer than for one page on request: nobody is waiting on 
 PAGES_AT_ONCE = 3
 SITE_PAUSE = 1.0  # between two pages of one site
 SEARCH_RESULTS = 20
+_AWAY = (asyncpg.PostgresError, asyncpg.InterfaceError, OSError)  # the database, not the page
 
 
 async def work() -> None:
@@ -183,7 +185,14 @@ class _Run:
     async def _page(self, page: Any) -> None:
         site = urlsplit(page["url"]).netloc
         async with self.sites.setdefault(site, asyncio.Lock()):
-            seen, rows, found_in, next_url = await self._read(page["url"], site)
+            try:
+                seen, rows, found_in, next_url = await self._read(page["url"], site)
+            except _AWAY:
+                raise
+            except Exception as e:  # one odd page must not cost the others
+                log.warning("data_layer_page_unreadable", site=site, error=type(e).__name__)
+                seen, rows, found_in, next_url = (
+                    {"source": None, "problem": "unreadable"}, [], "", None)
             await self._store(page["id"], seen, rows, found_in, next_url)
             await asyncio.sleep(SITE_PAUSE)
 
@@ -248,6 +257,9 @@ class _Run:
                         conn, self.id, [service.normalise_url(clean(next_url))], "next_page")
                 else:
                     self.limit = self.limit or "pages"
+            # Kept with the page, so that a run that goes on later still knows it.
+            await conn.execute(
+                "UPDATE datasets SET limit_reached = $2 WHERE id = $1", self.id, self.limit)
 
 
 async def clear_old_datasets() -> None:

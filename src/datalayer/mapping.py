@@ -8,6 +8,7 @@ The first column names what a row is about, so a row without it is left out.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from dataclasses import dataclass, field
 
@@ -50,13 +51,23 @@ def _word(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", text.lower())
 
 
+# The parts of a thing that say something about the thing itself. The name of its seller, or
+# the address of its photo, does not.
+_ITS_OWN = {"offers", "address", "geo", "aggregateRating", "location"}
+
+
 def by_name(names: list[str], group: Group) -> dict[str, str]:
     """Columns that a key has the same name as. Paths such as ``h3 > a`` are not names."""
     keys = {}
     for key in group.keys:
-        if " > " not in key:
-            keys.setdefault(_word(key.rsplit(".", 1)[-1]), key)
-            keys[_word(key)] = key
+        if " > " in key:
+            continue
+        *parents, last = key.split(".")
+        if parents and all(p in _ITS_OWN for p in parents) and last not in ("name", "url"):
+            keys.setdefault(_word(last), key)
+        elif len(parents) == 1 and last == "name":
+            keys.setdefault(_word(parents[0]), key)  # brand.name is the brand
+    keys |= {_word(key): key for key in reversed(group.keys) if " > " not in key}
     return {n: keys[_word(n)] for n in names if _word(n) in keys}
 
 
@@ -161,13 +172,16 @@ async def _read_text(job: Job, names: list[str], text: str, alone: bool) -> list
                 raise
             cut = part.rfind("\n", 0, len(part) // 2) + 1 or len(part) // 2
             return await read(part[:cut]) + await read(part[cut:])
-        finder = Finder(part)
-        rows = answer.get("rows")
-        return [r for given in (rows if isinstance(rows, list) else [])
-                if isinstance(given, dict) and (r := ground(given, names, finder, alone))]
+
+        def check() -> list[Row]:
+            finder, rows = Finder(part), answer.get("rows")
+            return [r for given in (rows if isinstance(rows, list) else [])
+                    if isinstance(given, dict) and (r := ground(given, names, finder, alone))]
+
+        return await asyncio.to_thread(check)
 
     found: list[Row] = []
-    for part in _chunks(plain(text)):
+    for part in _chunks(await asyncio.to_thread(plain, text)):
         found += await read(part)
         if alone and found and len(found[0]) == len(names):
             break
@@ -176,15 +190,16 @@ async def _read_text(job: Job, names: list[str], text: str, alone: bool) -> list
 
 async def _one(job: Job, page: Page, text: str) -> tuple[list[Row], str]:
     row: Row = {}
-    found_in = "text"
-    if page.one.rows:
-        picked = by_name(job.names, page.one)
-        missing = [n for n in job.names if n not in picked]
-        if missing and model.configured():
-            picked |= (await _choose(job, missing, [page.one]))[1]
-        row = {n: page.one.rows[0][k] for n, k in picked.items() if k in page.one.rows[0]}
-        if row:
-            found_in = "facts"
+    said: Row = {}
+    for group in page.one:
+        said |= {k: c for k, c in group.rows[0].items() if k not in said}
+        picked = by_name([n for n in job.names if n not in row], group)
+        row |= {n: group.rows[0][k] for n, k in picked.items()}
+    missing = [n for n in job.names if n not in row]
+    if missing and said and model.configured():
+        picked = (await _choose(job, missing, [Group("facts", [said])]))[1]
+        row |= {n: said[k] for n, k in picked.items()}
+    found_in = "facts" if row else "text"
     missing = [n for n in job.names if n not in row]
     if missing and model.configured():
         for more in await _read_text(job, missing, text, alone=True):

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import time
+
 import pytest
 
 from src.datalayer import mapping, model
@@ -60,9 +63,123 @@ def test_tables_facts_and_page_data():
     assert values(page.groups[0].rows) == [{"Plan": "Basic", "Price": "$5"},
                                            {"Plan": "Pro", "Price": "$9"}]
     assert page.groups[0].rows[1]["Price"].quote == "Pro | $9"
-    one = {k: c.value for k, c in page.one.rows[0].items()}
-    assert one == {"page title": "Acme", "main heading": "Acme Ltd", "Founded": "1999",
-                   "Staff": "40", "name": "Acme", "address.addressCountry": "IN"}
+    assert [values(g.rows) for g in page.one] == [
+        [{"page title": "Acme", "main heading": "Acme Ltd", "name": "Acme",
+          "address.addressCountry": "IN"}], [{"Founded": "1999", "Staff": "40"}]]
+
+
+def tr(*cells, tag="td"):
+    return "<tr>" + "".join(
+        f"<{tag}{c[1]}>{c[0]}</{tag}>" if isinstance(c, tuple) else f"<{tag}>{c}</{tag}>"
+        for c in cells) + "</tr>"
+
+
+@pytest.mark.parametrize("rows,expected", [
+    # A cell over two rows belongs to both.
+    (tr("Company", "Plan", "Price", tag="th") + tr(("Acme", " rowspan=2"), "Basic", "$5")
+     + tr("Pro", "$9"),
+     [{"Company": "Acme", "Plan": "Basic", "Price": "$5"},
+      {"Company": "Acme", "Plan": "Pro", "Price": "$9"}]),
+    # One heading over two columns, and two rows of headings.
+    (tr("Plan", ("Price", " colspan=2"), "Seats", tag="th") + tr("Pro", "$5", "$50", "3"),
+     [{"Plan": "Pro", "Price": "$5", "Price #2": "$50", "Seats": "3"}]),
+    (tr(("Plan", " rowspan=2"), ("Price", " colspan=2"), tag="th") + tr("Month", "Year", tag="th")
+     + tr("Pro", "$5", "$50"), [{"Plan": "Pro", "Price Month": "$5", "Price Year": "$50"}]),
+    # A cell over two columns does not push the others aside.
+    (tr("Plan", "Price", "Setup", "Seats", tag="th") + tr("Pro", ("on request", " colspan=2"), "10")
+     + tr(("For teams", " colspan=4")),
+     [{"Plan": "Pro", "Price": "on request", "Setup": "on request", "Seats": "10"}]),
+    (tr("Plan", "Price", "Price", tag="th") + tr("Pro", "$5", ("$50", ' colspan="x"')),
+     [{"Plan": "Pro", "Price": "$5", "Price #2": "$50"}]),
+])
+def test_a_table_is_read_as_a_person_sees_it(rows, expected):
+    page = read(f"<table>{rows}</table>", URL)
+    assert values(page.groups[0].rows) == expected
+
+
+def data(*things):
+    return "".join(f'<script type="application/ld+json">{json.dumps(t)}</script>' for t in things)
+
+
+SHOP = {"@type": "Organization", "name": "Shop Ltd", "telephone": "020"}
+SHOE = {"@type": "Product", "name": "Red shoe", "brand": {"name": "Acme"},
+        "offers": {"price": 5, "seller": {"name": "Someone"}}}
+
+
+async def one(html, *names, url=URL):
+    rows, _ = await rows_of(job(*names, one=True), "s", read(html, url), "")
+    return values(rows)[0]
+
+
+async def test_one_row_is_about_one_thing():
+    head = "<title>Red shoe | Shop Ltd</title><h1>Red shoe</h1>"
+    assert await one(data(SHOP, SHOE) + head, "Name", "Price", "Brand", "Telephone") == {
+        "Name": "Red shoe", "Price": "5", "Brand": "Acme"}
+    # A shop's own data is not the product's, also when the page has nothing better.
+    with pytest.raises(NeedsModelError):
+        await one(data(SHOP) + head, "Name")
+    assert await one(data(SHOP) + "<h1>Shoes for all</h1>", "Name", "Telephone",
+                     url="https://shop.example/") == {"Name": "Shop Ltd", "Telephone": "020"}
+    # Of several products, the one the page is about.
+    other = SHOE | {"name": "Blue boot", "offers": {"price": 7}}
+    assert await one(data(other, SHOE) + head, "Name", "Price") == {
+        "Name": "Red shoe", "Price": "5"}
+
+
+async def test_facts_about_something_else_are_left_out():
+    def facts(*pairs):
+        return "<table>" + "".join(f"<tr><th>{a}</th><td>{b}</td></tr>" for a, b in pairs) \
+            + "</table>"
+
+    html = data({"@type": "Product", "name": "Alpha"}) + "<h1>Alpha</h1>"
+    weight = facts(("Weight", "2 kg"), ("Colour", "red"))
+    for beta in (facts(("Name", "Beta"), ("Price", "$7")),
+                 "<h2>Related products</h2>" + facts(("Price", "$7"), ("Weight", "9 kg")),
+                 '<div class="also-like similar-items">' + facts(("Price", "$7"), ("Size", "9"))
+                 + "</div>"):
+        assert await one(html + weight + beta, "Name", "Price", "Weight") == {
+            "Name": "Alpha", "Weight": "2 kg"}
+    # Two tables that disagree: neither is believed.
+    assert await one(html + weight + facts(("Weight", "3 kg"), ("Size", "9")),
+                     "Name", "Weight", "Size") == {"Name": "Alpha", "Size": "9"}
+
+
+async def test_a_name_inside_something_else_is_not_the_name():
+    posts = [{"@type": "JobPosting", "title": f"Cook {n}", "hiringOrganization": {"name": "Acme"},
+              "address": {"postalCode": f"{n}00"}} for n in (1, 2)]
+    page = read(data(posts), URL)
+    with pytest.raises(NeedsModelError):
+        await rows_of(job("Name"), "s", page, "")
+    rows, _ = await rows_of(job("Title", "Hiring organization", "Postal code"), "s", page, "")
+    assert values(rows)[1] == {
+        "Title": "Cook 2", "Hiring organization": "Acme", "Postal code": "200"}
+
+
+def test_numbers_in_page_data_stay_as_they_are_written():
+    page = read('<script type="application/ld+json">[{"@type": "P", "a": 49.90, "b": 10.00},'
+                '{"@type": "P", "a": 1000000000000000000.0, "b": 007}]</script>'
+                '<script type="application/ld+json">[{"@type": "P", "a": 49.90, "b": 10.00},'
+                '{"@type": "P", "a": 1000000000000000000.0, "b": 7}]</script>', URL)
+    assert values(page.groups[0].rows) == [
+        {"a": "49.90", "b": "10.00"}, {"a": "1000000000000000000.0", "b": "7"}]
+
+
+@pytest.mark.parametrize("part", [
+    "<", "[", "![", "[a](", "[a](b", "(", "\\", "*", "`", " ", "\n", "<div ", "<td>", "a "])
+def test_a_hostile_page_does_not_hold_the_service(part):
+    text = part * (200_000 // len(part))
+    start = time.perf_counter()
+    plain(text)
+    read(f"<p>{text}</p>" + data({"@type": "P", "name": text}), URL)
+    assert time.perf_counter() - start < 3
+
+
+def test_a_word_that_stands_everywhere_does_not_hold_the_service():
+    finder, names = Finder("a " * 6_000), [f"c{i}" for i in range(20)]
+    start = time.perf_counter()
+    for _ in range(100):
+        assert len(ground(dict.fromkeys(names, "a"), names, finder, False)) == 20
+    assert time.perf_counter() - start < 3
 
 
 def test_a_link_never_leaves_the_web_and_next_stays_on_the_site():

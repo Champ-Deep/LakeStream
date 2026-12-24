@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
+from bisect import bisect_left
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
@@ -25,6 +26,7 @@ MAX_GROUPS = 6
 MAX_VALUE = 1_000
 MAX_QUOTE = 400
 MAX_BLOCKS = 1_000
+MAX_WIDTH = 60  # columns of a table
 _NOISE = "script, style, noscript, template, svg, iframe, nav, footer, dialog, form select"
 # Attributes that say something a reader of the page can also see or follow.
 _ATTRIBUTES = {"a": ("href", "title"), "img": ("alt",), "time": ("datetime",),
@@ -204,25 +206,100 @@ def _lists(tree: HTMLParser, base: str) -> list[Group]:
     return sorted(groups, key=lambda g: sum(" #" in k for k in g.keys) * 3 > len(g.keys))
 
 
+def _span(cell: Node, name: str) -> int:
+    value = cell.attributes.get(name) or "1"
+    return min(max(int(value), 1), MAX_WIDTH) if value.isdecimal() and len(value) < 6 else 1
+
+
+def _grid(table: Node) -> list[list[Node]]:
+    """The table as a person sees it: a cell over two columns or rows stands in both."""
+    rows: list[list[Node]] = []
+    hanging: dict[int, tuple[int, Node]] = {}  # column: (rows still to fill, the cell above)
+    for tr in table.css("tr")[:MAX_BLOCKS]:
+        cells = [c for c in _children(tr) if c.tag in ("td", "th")]
+        if not cells:
+            continue
+        row: list[Node] = []
+        while (cells or len(row) in hanging) and len(row) < MAX_WIDTH:
+            at = len(row)
+            if at in hanging:
+                left, cell = hanging.pop(at)
+                if left > 1:
+                    hanging[at] = (left - 1, cell)
+                row.append(cell)
+                continue
+            cell = cells.pop(0)
+            for _ in range(_span(cell, "colspan")):
+                if len(row) in hanging:
+                    break
+                if (down := _span(cell, "rowspan")) > 1:
+                    hanging[len(row)] = (down - 1, cell)
+                row.append(cell)
+        rows.append(row)
+    return rows
+
+
+def _column_names(tops: list[list[Node]]) -> list[str]:
+    """A name for each column. Two rows of headings make one name: "Price Monthly"."""
+    names: list[str] = []
+    for i in range(max(len(r) for r in tops)):
+        parts = dict.fromkeys(_all_text(r[i]) for r in tops if i < len(r))
+        name = base = _cut(" ".join(p for p in parts if p), 80) or f"column {i + 1}"
+        n = 1
+        while name in names:
+            n += 1
+            name = f"{base} #{n}"
+        names.append(name)
+    return names
+
+
+_OTHERS = re.compile(
+    r"\b(related|similar|recommend\w*|also (?:like|bought|viewed)|compare)\b", re.IGNORECASE)
+
+
+def _beside_the_point(node: Node) -> bool:
+    """Whether a table of facts stands under a heading such as "Related products"."""
+    at: Node | None = node
+    for _ in range(4):
+        if at is None or at.tag in ("body", "html"):
+            return False
+        marks = f"{at.attributes.get('class') or ''} {at.attributes.get('id') or ''}"
+        before = at.prev
+        while before is not None and before.tag.startswith("-"):
+            before = before.prev
+        if before is not None and re.fullmatch(r"h[1-6]", before.tag):
+            marks += " " + _all_text(before)
+        if _OTHERS.search(re.sub(r"[-_]", " ", marks)):
+            return True
+        at = at.parent
+    return False
+
+
 def _tables(tree: HTMLParser, base: str) -> list[Group]:
     groups = []
     for table in tree.css("table"):
         if table.css_first("table table"):
             continue  # a table that only lays out the page
-        rows = [[c for c in _children(tr) if c.tag in ("td", "th")] for tr in table.css("tr")]
-        rows = [r for r in rows if r]
+        rows = _grid(table)
         if len(rows) < 2:
             continue
         if all(len(r) == 2 and r[0].tag == "th" and r[1].tag == "td" for r in rows):
-            groups.append(_facts([(r[0], r[1]) for r in rows], base))
+            if not _beside_the_point(table):
+                groups.append(_facts([(r[0], r[1]) for r in rows], base))
             continue
-        head = rows[0] if all(c.tag == "th" for c in rows[0]) or table.css_first("thead") else None
-        if head is None or len(head) < 2:
+        tops = 0
+        while tops < min(3, len(rows) - 1) and all(c.tag == "th" for c in rows[tops]):
+            tops += 1
+        tops = tops or int(table.css_first("thead") is not None)
+        if not tops or len(rows[0]) < 2:
             continue
-        names = [_all_text(c) or f"column {i + 1}" for i, c in enumerate(head)]
+        names = _column_names(rows[:tops])
         group = Group("table")
-        for cells in rows[1:MAX_BLOCKS]:
-            quote = _cut(" | ".join(_all_text(c) for c in cells), MAX_QUOTE)
+        for cells in rows[tops:MAX_BLOCKS]:
+            if len(cells) > 1 and len({c.mem_id for c in cells}) == 1:
+                continue  # one cell over the whole width is a heading between the rows
+            each = {c.mem_id: _all_text(c) for c in cells}
+            quote = _cut(" | ".join(each.values()), MAX_QUOTE)
             row: dict[str, Cell] = {}
             for name, cell in zip(names, cells, strict=False):
                 if value := _cut(_all_text(cell), MAX_VALUE):
@@ -259,7 +336,7 @@ def _definition_lists(tree: HTMLParser, base: str) -> list[Group]:
             elif node.tag == "dd" and name is not None:
                 pairs.append((name, node))
                 name = None
-        if len(pairs) >= 2:
+        if len(pairs) >= 2 and not _beside_the_point(dl):
             groups.append(_facts(pairs, base))
     return [g for g in groups if g.rows]
 
@@ -279,7 +356,7 @@ def _flat(thing: Any, base: str, path: str = "", depth: int = 0) -> dict[str, Ce
         else:
             return _flat(thing[0], base, path, depth + 1)
     if isinstance(thing, (str, int, float)) and not isinstance(thing, bool) and path:
-        value = squeeze(re.sub(r"<[^>]+>", " ", str(thing)))
+        value = squeeze(re.sub(r"<[^<>]+>", " ", str(thing)[:MAX_VALUE * 4]))
         if path.rsplit(".", 1)[-1] in ("url", "sameAs") and (url := _link(value, base)):
             value = url
         if value:
@@ -288,7 +365,7 @@ def _flat(thing: Any, base: str, path: str = "", depth: int = 0) -> dict[str, Ce
     return out
 
 
-def _page_data(tree: HTMLParser, base: str) -> list[Group]:
+def _page_data(tree: HTMLParser, base: str) -> list[tuple[str, Group]]:
     by_type: dict[str, list[dict[str, Cell]]] = {}
 
     def visit(thing: Any, depth: int = 0) -> None:
@@ -312,10 +389,11 @@ def _page_data(tree: HTMLParser, base: str) -> list[Group]:
 
     for script in tree.css('script[type="application/ld+json"]'):
         try:
-            visit(json.loads(script.text(deep=True), strict=False))
+            # Numbers stay as they are written: 49.90 is not 49.9.
+            visit(json.loads(script.text(deep=True), strict=False, parse_float=str, parse_int=str))
         except (ValueError, RecursionError):
             continue
-    return [Group("page_data", rows) for rows in by_type.values()]
+    return [(name, Group("page_data", rows)) for name, rows in by_type.items()]
 
 
 # --- a whole page -------------------------------------------------------------------
@@ -324,7 +402,8 @@ def _page_data(tree: HTMLParser, base: str) -> list[Group]:
 @dataclass
 class Page:
     groups: list[Group]
-    one: Group  # everything that is said once on the page, as a single row
+    # What the page says about its own subject, as groups of one row, the surest first.
+    one: list[Group]
     next_url: str | None
 
 
@@ -335,25 +414,75 @@ def read(html: str, url: str) -> Page:
     base = (_link(base_tag.attributes.get("href") or "", url) if base_tag else None) or url
     next_url = _next_link(tree, base, url)
     data = _page_data(tree, base)
-    single: dict[str, Cell] = {}
+    about_it: dict[str, Cell] = {}
     for tag, name in (("title", "page title"), ("h1", "main heading")):
         node = tree.css_first(tag)
         if node and (text := _all_text(node)):
-            single[name] = Cell(_cut(text, MAX_VALUE), _cut(text, MAX_QUOTE))
+            about_it[name] = Cell(_cut(text, MAX_VALUE), _cut(text, MAX_QUOTE))
     about = tree.css_first('meta[name="description"]')
     if about and (text := squeeze(about.attributes.get("content"))):
-        single["page description"] = Cell(_cut(text, MAX_VALUE), _cut(text, MAX_QUOTE))
+        about_it["page description"] = Cell(_cut(text, MAX_VALUE), _cut(text, MAX_QUOTE))
 
     for noise in tree.css(_NOISE):
         noise.decompose()
-    facts = [g for g in _tables(tree, base) + _definition_lists(tree, base) if g.kind == "facts"]
-    for group in facts + [g for g in data if len(g.rows) == 1]:
-        for key, cell in group.rows[0].items():
-            single.setdefault(key, cell)
-    tables = [g for g in _tables(tree, base) if g.kind == "table"]
-    many = [g for g in data if len(g.rows) > 1]
+    subject = about_it.get("main heading") or about_it.get("page title")
+    for key, cell in _subject_data(data, subject, urlsplit(url).path).items():
+        about_it.setdefault(key, cell)
+    tables = _tables(tree, base)
+    facts = _merged(
+        [g for g in tables if g.kind == "facts"] + _definition_lists(tree, base), subject)
+    tables = [g for g in tables if g.kind == "table"]
+    many = [g for _, g in data if len(g.rows) > 1]
     groups = (many[:2] + tables[:3] + _lists(tree, base))[:MAX_GROUPS]
-    return Page(groups, Group("facts", [single] if single else []), next_url)
+    return Page(groups, [Group("facts", [row]) for row in (about_it, facts) if row], next_url)
+
+
+def _tokens(text: str) -> set[str]:
+    return set(re.findall(r"\w+", text.lower()))
+
+
+def _same_thing(name: Cell | None, subject: Cell | None) -> bool:
+    """Whether a name is that of the page's subject, give or take a few words."""
+    if name is None or subject is None:
+        return True
+    a, b = _tokens(name.value), _tokens(subject.value)
+    return bool(a and b) and len(a & b) >= 0.6 * min(len(a), len(b))
+
+
+# These describe who runs the site, or the page itself, on every page of it.
+_OF_THE_SITE = {"Organization", "Corporation", "LocalBusiness", "Person", "WebPage", "OnlineStore",
+                "CollectionPage", "ItemPage", "AboutPage", "ContactPage", "FAQPage", "Question"}
+
+
+def _subject_data(data: list[tuple[str, Group]], subject: Cell | None,
+                  path: str) -> dict[str, Cell]:
+    """The one thing in the page's data that the page is about, or nothing."""
+    of_the_site = []
+    for kind, group in data:
+        for row in group.rows:
+            name = row.get("name") or row.get("headline") or row.get("title")
+            if kind in _OF_THE_SITE:
+                if path in ("", "/") or name and _same_thing(name, subject):
+                    of_the_site.append(row)
+            elif _same_thing(name, subject) and (name or len(group.rows) == 1):
+                return row
+    return of_the_site[0] if of_the_site else {}
+
+
+_NAMES = {"name", "title", "product", "product name", "company", "company name"}
+
+
+def _merged(groups: list[Group], subject: Cell | None) -> dict[str, Cell]:
+    """Tables of facts as one row. What two of them say differently is left out."""
+    out: dict[str, Cell] = {}
+    doubted = set()
+    for row in (g.rows[0] for g in groups if g.rows):
+        if any(k.lower() in _NAMES and not _same_thing(c, subject) for k, c in row.items()):
+            continue
+        for key, cell in row.items():
+            if out.setdefault(key, cell).value != cell.value:
+                doubted.add(key)
+    return {k: c for k, c in out.items() if k not in doubted}
 
 
 def _next_link(tree: HTMLParser, base: str, url: str) -> str | None:
@@ -379,10 +508,15 @@ _SAME = str.maketrans({"’": "'", "‘": "'", "“": '"', "”": '"', "–": "-
                        "\u00a0": " ", "\u200b": None, "\u00ad": None})
 
 
+# A link's address, which may have one pair of brackets in it. Neither pattern can start
+# again inside itself, or a page full of brackets would take minutes.
+_TARGET = r"\([^()]*(?:\([^()]*\)[^()]*)*\)"
+
+
 def plain(text: str) -> str:
     """Text for reading and matching: no Markdown marks, images or link targets."""
-    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", text)
-    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"!\[[^\[\]]*\]" + _TARGET, " ", text)
+    text = re.sub(r"\[([^\[\]]*)\]" + _TARGET, r"\1", text)
     text = re.sub(r"\\([\\`*_{}\[\]()#+\-.!|~>])", r"\1", text)
     text = re.sub(r"(?m)^\s{0,3}(#{1,6}|>|[-*+])\s+", "", text)
     text = re.sub(r"(\*\*|__|`)", "", text)
@@ -394,8 +528,15 @@ class Finder:
 
     def __init__(self, text: str) -> None:
         self.text = text
+        self._known: dict[str, list[tuple[int, int]]] = {}
 
     def places(self, value: str) -> list[tuple[int, int]]:
+        """Where the value stands, in the order of the page."""
+        if value not in self._known:
+            self._known[value] = self._look_for(value)
+        return self._known[value]
+
+    def _look_for(self, value: str) -> list[tuple[int, int]]:
         words = plain(value).split()
         if not words or len(value) > MAX_VALUE:
             return []
@@ -416,6 +557,12 @@ class Finder:
 
 # How far from the row's first value its other values may stand.
 NEAR = 1_500
+MAX_ANCHORS = 200  # places of a row's first value that are looked at
+
+
+def _nearest(places: list[tuple[int, int]], start: int) -> tuple[int, int]:
+    at = bisect_left(places, (start, 0))
+    return min(places[max(at - 1, 0):at + 1], key=lambda p: abs(p[0] - start))
 
 
 def ground(row: dict[str, Any], columns: list[str], finder: Finder,
@@ -438,12 +585,12 @@ def ground(row: dict[str, Any], columns: list[str], finder: Finder,
     others = [p for c, p in found.items() if c != first]
 
     def distance(anchor: tuple[int, int]) -> int:
-        return sum(min(min(abs(p[0] - anchor[0]) for p in places), NEAR) for places in others)
+        return sum(min(abs(_nearest(places, anchor[0])[0] - anchor[0]), NEAR) for places in others)
 
-    anchor = min(found[first], key=distance)
+    anchor = min(found[first][:MAX_ANCHORS], key=distance)
     out = {}
     for column, places in found.items():
-        nearest = min(places, key=lambda p: abs(p[0] - anchor[0]))
+        nearest = _nearest(places, anchor[0])
         if alone or abs(nearest[0] - anchor[0]) <= NEAR:
             out[column] = finder.cell(anchor if column == first else nearest)
     return out

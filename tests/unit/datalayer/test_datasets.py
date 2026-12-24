@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 
-from src.datalayer import dataset_runner, datasets, keys, model, service
+from src.datalayer import dataset_runner, datasets, extract, keys, model, service
 from src.models.scraping import ScrapingTier
 from src.utils.egress import UnsafeURLError
 
@@ -319,3 +319,64 @@ async def test_an_agent_builds_one_after_a_yes(pool, web, use):  # noqa: F811
     stopped, _ = await use("cancel_dataset", id=given, confirm=True,
                            idempotency_key=stop["idempotency_key"])
     assert stopped["result"]["status"] == "done"  # it had ended already
+
+
+async def test_one_odd_page_does_not_cost_the_others(monkeypatch, web, make, see):
+    web.pages = {f"https://a{n}.example/": table((f"P{n}", "$1")) for n in range(3)}
+    real = extract.read
+
+    def read(html, url):
+        if "a0" in url:
+            raise AttributeError("odd")
+        return real(html, url)
+
+    monkeypatch.setattr(extract, "read", read)
+    given = (await make(urls=list(web.pages))).json()["id"]
+    await dataset_runner.run_next()
+    done = await see(given)
+    assert (done["status"], done["rows"], done["pages_failed"]) == ("done", 2, 1)
+    assert (await see(given, "/pages"))["data"][0]["problem"] == "unreadable"
+
+
+async def test_a_limit_is_still_known_after_a_restart(pool, monkeypatch, web, make, see):
+    first, second, other = (f"https://{h}" for h in (
+        "shop.example/1", "shop.example/2", "other.example/"))
+    web.pages = {first: table(("A", "$1"), more=f'<a rel="next" href="{second}">Next</a>'),
+                 other: table(("B", "$2"))}
+    given = (await make(urls=[first, other], max_pages=2)).json()["id"]
+    store = dataset_runner._Run._store
+
+    async def cut_off(self, *args):
+        await store(self, *args)
+        raise OSError("the database went away")
+
+    monkeypatch.setattr(dataset_runner, "PAGES_AT_ONCE", 1)
+    monkeypatch.setattr(dataset_runner._Run, "_store", cut_off)
+    with pytest.raises(OSError):
+        await dataset_runner.run_next()
+    monkeypatch.setattr(dataset_runner._Run, "_store", store)
+    await pool.execute("UPDATE datasets SET lease_until = now() - interval '1 second'")
+    await dataset_runner.run_next()
+    done = await see(given)
+    assert (done["status"], done["rows"], done["limit_reached"]) == ("done", 2, "pages")
+
+
+@pytest.mark.parametrize("cursor", ["x", "WzVd", "W1sxXV0=", "e30=", "bnVsbA=="])
+async def test_a_made_up_cursor_is_a_mistake_in_the_request(client, web, cursor):
+    refused(await client.get("/api/v1/datasets", params={"cursor": cursor}),
+            400, "invalid_request", "cursor")
+
+
+async def test_many_old_rows_go_quickly(pool, web, make):
+    given = (await make()).json()["id"]
+    await pool.execute("UPDATE datasets SET status = 'done', finished_at = now() - interval "
+                       "'31 days'")
+    await pool.execute(
+        "INSERT INTO dataset_pages (dataset_id, url, url_hash, found_by) "
+        "SELECT $1::uuid, 'u' || n, 'h' || n, 'given' FROM generate_series(1, 1000) n", given)
+    await pool.execute(
+        "INSERT INTO dataset_rows (dataset_id, page_id, cells, found_in, row_hash) "
+        "SELECT p.dataset_id, p.id, '{}', 'table', p.id || '-' || n "
+        "FROM dataset_pages p, generate_series(1, 100) n", )
+    await dataset_runner.clear_old_datasets()
+    assert await pool.fetchval("SELECT count(*) FROM dataset_rows") == 0
