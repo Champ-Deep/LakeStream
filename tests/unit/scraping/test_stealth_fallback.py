@@ -438,3 +438,36 @@ def test_a_page_of_broken_tags_does_not_hold_the_service(part):
     BaseFetcher.looks_like_js_shell(page)
     sf.should_rescue(403, page, blocked=True, captcha=True)
     assert time.perf_counter() - start < 2
+
+
+class _Tab:
+    """A browser tab that shows the next of ``pages`` after each wait."""
+
+    def __init__(self, *pages: str) -> None:
+        self.pages, self.waits = list(pages), 0
+
+    async def content(self) -> str:
+        return self.pages[0]
+
+    async def wait_for_timeout(self, _ms: int) -> None:
+        self.waits += 1
+        if len(self.pages) > 1:
+            self.pages.pop(0)
+
+
+@pytest.mark.parametrize("page", [
+    "<title>Attention Required! | Cloudflare</title><div id='cf-error-details'>",
+    "<title>Access Denied</title> https://errors.edgesuite.net/18.2",
+    "<title>ERROR: The request could not be satisfied</title>",
+])
+async def test_a_plain_no_is_not_waited_for(page):
+    tab = _Tab(page)
+    assert await sf._wait_for_challenge(tab, {"status": 403}, 30) == page
+    assert tab.waits == 0
+
+
+async def test_a_bot_check_gets_its_time_to_clear():
+    check = "<title>Just a moment...</title>"
+    tab = _Tab(check, check, "<h1>Shop</h1>")
+    assert await sf._wait_for_challenge(tab, {"status": 200}, 30) == "<h1>Shop</h1>"
+    assert tab.waits == 2

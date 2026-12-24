@@ -54,6 +54,10 @@ _CHALLENGE = re.compile(
     r"|Pardon Our Interruption",
     re.I,
 )
+# A plain "no" from Cloudflare, Akamai or CloudFront. Nothing on the page is still
+# working, so waiting for it to clear only costs time.
+_FINAL = re.compile(
+    r"cf-error-details|errors\.edgesuite\.net|The request could not be satisfied", re.I)
 REFUSED_STATUS = frozenset({401, 403, 405, 429, 503})
 MIN_REAL_PAGE_BYTES = 1500
 MIN_REAL_TEXT = 40  # characters a person can read; a bot check's bare script has none
@@ -133,7 +137,7 @@ async def _wait_for_challenge(page, status_box: dict, max_wait_s: int) -> str:
     """Re-read the page until a bot check clears, or give up after max_wait_s."""
     html = await page.content()
     waited = 0.0
-    while waited < max_wait_s and (
+    while waited < max_wait_s and not _FINAL.search(html[:30_000]) and (
         _CHALLENGE.search(html[:30_000]) or status_box["status"] in REFUSED_STATUS
     ):
         await page.wait_for_timeout(2000)

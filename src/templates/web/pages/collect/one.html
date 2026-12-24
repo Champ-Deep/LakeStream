@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ name }} - LakeStream{% endblock %}
 {% block content %}
-<script src="/static/js/collect.js?v=2"></script>
+<script src="/static/js/collect.js?v=3"></script>
 <div x-data="collectOne({{ id | tojson | forceescape }})" @keydown.escape.window="close()">
   <a href="/collect" class="-ml-2 inline-flex min-h-[2.75rem] items-center gap-1.5 px-2 text-sm text-slate-500 hover:text-navy dark:text-gray-400 dark:hover:text-white"><i data-lucide="arrow-left" class="h-4 w-4"></i> Collections</a>
 
@@ -64,7 +64,7 @@
   <section x-show="data && tab === 'rows'" x-cloak class="mt-4" aria-label="Rows">
     <div x-show="!rows.length" class="rounded-xl border border-dashed border-slate-300 px-6 py-14 text-center text-slate-500 dark:border-gray-700 dark:text-gray-400">
       <template x-if="going()"><p><span class="collect-dots mb-3" aria-hidden="true"><span></span><span></span><span></span></span><br>Reading pages. Rows show up here as they are found.</p></template>
-      <template x-if="!going()"><p>No rows were found. Look under Pages for the reason of each page.</p></template>
+      <template x-if="!going()"><p x-text="gaps().length ? 'No rows were found. The reasons are below.' : 'No rows were found.'"></p></template>
     </div>
 
     <div x-show="rows.length" class="hidden overflow-auto rounded-xl border border-slate-200 bg-white dark:border-gray-700 dark:bg-gray-900 md:block" style="max-height: 72vh" tabindex="0" role="region" aria-label="Table of rows">
@@ -105,6 +105,15 @@
     <div class="mt-4 flex flex-wrap items-center gap-4" x-show="rows.length">
       <p class="text-sm text-slate-500 dark:text-gray-400" x-text="find.trim() ? `${count(matching().length, 'row')} found` : `Showing ${shown().length.toLocaleString('en')} of ${total().toLocaleString('en')}`"></p>
       <button type="button" class="btn-secondary" x-show="shown().length < matching().length" @click="room += 100">Show 100 more</button>
+    </div>
+    <div x-show="!going() && gaps().length" class="mt-6 text-sm">
+      <h2 class="font-semibold">Not in this table</h2>
+      <ul class="mt-2 divide-y divide-slate-200 border-y border-slate-200 dark:divide-gray-800 dark:border-gray-800">
+        <template x-for="gap in gaps().slice(0, 5)" :key="gap.host + gap.why">
+          <li class="grid gap-x-6 py-2.5 md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]"><span class="break-words" x-text="gap.pages > 1 ? `${gap.host}, ${count(gap.pages, 'page')}` : gap.host"></span><span class="text-slate-500 dark:text-gray-400" x-text="gap.why"></span></li>
+        </template>
+      </ul>
+      <button type="button" class="mt-2 min-h-[2.75rem] underline decoration-slate-300 underline-offset-4 hover:decoration-current" @click="show('pages')">See every page</button>
     </div>
   </section>
 
