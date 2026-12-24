@@ -1,26 +1,13 @@
-"""PDF document parser using PDFium (pypdfium2) and pdfplumber.
-
-PDFium reads text and metadata; pdfplumber reads tables (`pdf_tables.py`). Both come as wheels
-with permissive licences (BSD/Apache and MIT), with no system dependencies.
-"""
+"""Text, tables and metadata from PDF bytes. `pdf_reader.py` does the reading."""
 
 from __future__ import annotations
 
-import threading
 from dataclasses import dataclass, field
 
-import pypdfium2 as pdfium
-import structlog
-
-from src.scraping.parser.pdf_tables import read_tables
-
-log = structlog.get_logger()
+from src.scraping.parser.pdf_reader import read_pdf
 
 # Max PDF size to process (10 MB)
 MAX_PDF_BYTES = 10 * 1024 * 1024
-
-# PDFium must not be called from two threads at once.
-_pdfium_lock = threading.Lock()
 
 
 @dataclass
@@ -50,47 +37,18 @@ def parse_pdf(content: bytes) -> PdfParseResult:
         )
 
     result = PdfParseResult()
-
-    try:
-        with _pdfium_lock:
-            _read_text(content, result)
-    except Exception as e:
-        log.error("pdf_text_extraction_error", error=str(e))
-        return result
-
-    try:
-        result.tables = read_tables(content)
-    except Exception as e:
-        log.warning("pdf_table_extraction_error", error=str(e))
-
+    pages = []
+    for part in read_pdf(content):
+        if "metadata" in part:
+            result.page_count = part["page_count"]
+            result.metadata = {**part["metadata"], "page_count": result.page_count}
+        elif "text" in part:
+            pages.append(part["text"])
+        else:
+            result.tables += part["tables"]
+    result.text = "\n\n".join(page for page in pages if page)
+    result.word_count = len(result.text.split())
     return result
-
-
-def _read_text(content: bytes, result: PdfParseResult) -> None:
-    doc = pdfium.PdfDocument(content)
-    try:
-        result.page_count = len(doc)
-        meta = doc.get_metadata_dict()
-        result.metadata = {
-            "title": meta.get("Title", ""),
-            "author": meta.get("Author", ""),
-            "subject": meta.get("Subject", ""),
-            "creator": meta.get("Creator", ""),
-            "producer": meta.get("Producer", ""),
-            "creation_date": meta.get("CreationDate", ""),
-            "page_count": result.page_count,
-        }
-        pages = []
-        for page in doc:
-            text = page.get_textpage().get_text_range()
-            # PDFium puts U+FFFE where a word was hyphenated at a line end.
-            text = text.replace("\ufffe", "").replace("\r\n", "\n").strip()
-            if text:
-                pages.append(text)
-        result.text = "\n\n".join(pages)
-        result.word_count = len(result.text.split())
-    finally:
-        doc.close()
 
 
 def pdf_to_markdown(result: PdfParseResult) -> str:

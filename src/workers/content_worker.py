@@ -14,7 +14,6 @@ data-type extraction strategies live in ``src/workers/extractors.py`` and
 ``src/workers/dto.py``.
 """
 
-import asyncio
 from typing import get_origin
 from urllib.parse import urlparse
 from uuid import UUID
@@ -34,6 +33,7 @@ from src.models.scraped_data import (
 from src.scraping.parser.html_parser import HtmlParser, extract_rich_metadata
 from src.templates.base import BaseTemplate
 from src.templates.registry import detect_template, get_template_instance
+from src.utils.aside import in_document_thread
 from src.utils.url import normalize_url
 from src.workers import extractors
 from src.workers.base import BaseWorker
@@ -644,7 +644,7 @@ class ContentWorker(BaseWorker):
     ) -> list[ScrapedData]:
         """Extract content from a PDF document, persist it, and return its DTO."""
         content_bytes = getattr(fetch_result, "content_bytes", None)
-        record = await asyncio.to_thread(
+        record = await in_document_thread(
             build_document_record,
             self.job_id, self.domain, url, content_bytes, logger=self.log,
         )
