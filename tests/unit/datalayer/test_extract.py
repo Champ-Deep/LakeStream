@@ -285,8 +285,15 @@ async def test_a_link_column_gets_the_address_of_the_words_it_stands_on(brain):
 
 async def test_an_address_is_not_a_name(brain):
     keys = LIST.groups[0].keys
-    brain.answers = [{"part": 0, "columns": {"Name": keys.index("h3 > a @href")}}, {"rows": []}]
-    assert await rows_of(job("Name"), "s", LIST, "") == ([], "text")
+    brain.answers = [{"part": 0, "columns": {"Name": keys.index("h3 > a @href")}}]
+    rows, _ = await rows_of(job("Name"), "s", LIST, "")
+    assert [r["Name"].value for r in rows] == NAMES
+    # A link on a picture has no words.
+    page = read("<ul>" + "".join(f"<li><a href='/{n}'><img src='x'></a><p>Some words, {n}</p></li>"
+                                  for n in range(4)) + "</ul>", URL)
+    brain.answers = [{"part": 0, "columns": {"Name": page.groups[0].keys.index("a @href")}},
+                     {"rows": []}]
+    assert await rows_of(job("Name"), "s", page, "") == ([], "text")
 
 
 @pytest.mark.parametrize("answer", [
@@ -454,6 +461,62 @@ async def test_the_history_of_one_thing_does_not_stand_for_its_facts(brain):
     # A list that is only names stays one when the page is about nothing more.
     brain.answers = [wrong, nothing, {"rows": []}]
     assert len((await rows_of(job(*fact), "s", page("Packages"), text))[0]) == 4
+
+
+def test_a_number_goes_by_the_word_beside_it():
+    page = read("<ul>" + "".join(
+        f"<li><h3>{n}</h3><a class='s'><div><b>{i}.1k</b></div><div class='l'>likes</div></a>"
+        f"<a class='s'><div class='l'>Open issues</div><div>{i}</div></a>"
+        f"<div><p>$1{i}</p><p>In stock</p></div></li>" for i, n in enumerate(NAMES))
+        + "</ul>", URL)
+    row = page.groups[0].rows[1]
+    assert (row["likes"].value, row["Open issues"].value) == ("1.1k", "1")
+    assert "In stock" not in row  # a price is not the stock
+
+
+def test_cards_come_before_the_pieces_in_them():
+    """A price per currency repeats in a card, and the prices are a longer list than the cards."""
+    prices = "".join(f"<div class='price'><span>{s}</span><span>{n}</span></div>"
+                     f"<div class='per'>for each user a month</div>"
+                     for s, n in (("$", 25), ("£", 20), ("€", 25), ("AU$", 35)))
+    filler = "".join("<section class='s'>" + "".join(
+        f"<div class='bit{i}'>some more words here {n}</div>" for n in range(5)) + "</section>"
+        for i in range(8))
+    page = read(f"{filler}<div>" + "".join(
+        f"<article class='card'><h3>{n}</h3>{prices}</article>" for n in NAMES) + "</div>", URL)
+    first = page.groups[0].rows[0]
+    assert first["h3"].value == NAMES[0] and first["div.price"].value == "$ 25"
+
+
+async def test_a_job_read_from_the_text_gets_its_own_address(brain):
+    page = read("<ul>" + "".join(
+        f"<li><a href='/jobs/{n}'>{n} (S24) is hiring a cook</a> <span>(jobs.example)</span></li>"
+        for n in ("Acme", "Bolt", "Crux")) + "</ul>", URL)
+    given = {"Company": "Bolt", "Job": "cook", "Link": "jobs.example"}
+    brain.answers = [{"part": -1, "columns": {}}, {"rows": [given, given | {"Company": "Dune"}]}]
+    rows, _ = await rows_of(job("Company", "Job", "Link"), "s", page,
+                            "Bolt (S24) is hiring a cook (jobs.example)\n\n"
+                            "Dune: cook, jobs.example")
+    assert [r["Link"].value for r in rows] == ["https://shop.example/jobs/Bolt", "jobs.example"]
+
+
+async def test_the_link_in_a_heading_is_the_name(brain):
+    page = read("<ul>" + "".join(
+        f"<li><h3><a href='/{n}'>{n}</a><div class='copy'>{n}: ^1.0 copied</div></h3></li>"
+        for n in ("http", "intl", "uuid")) + "</ul>", URL)
+    keys = page.groups[0].keys
+    brain.answers = [{"part": 0, "columns": {
+        "Package": next(i for i, k in enumerate(keys) if k.endswith("div.copy"))}}]
+    rows, _ = await rows_of(job("Package"), "s", page, "")
+    assert [r["Package"].value for r in rows] == ["http", "intl", "uuid"]
+
+
+async def test_the_way_up_is_not_an_entry_of_a_folder():
+    page = read("<table><tr><th>Name</th><th>Size</th></tr><tr><td>../</td><td>-</td></tr>"
+                "<tr><td>3.9.0/</td><td>4K</td></tr><tr><td>4.0.0/</td><td>4K</td></tr></table>",
+                URL)
+    rows, _ = await rows_of(job("Name", "Size"), "s", page, "")
+    assert [r["Name"].value for r in rows] == ["3.9.0/", "4.0.0/"]
 
 
 async def test_a_shortened_name_from_the_text_is_made_whole(brain):

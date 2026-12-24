@@ -31,6 +31,10 @@ _NOISE = "script, style, noscript, template, svg, iframe, nav, footer, dialog, f
 # Attributes that say something a reader of the page can also see or follow.
 _ATTRIBUTES = {"a": ("href", "title"), "img": ("alt",), "time": ("datetime",),
                "data": ("value",), "meter": ("value",), "abbr": ("title",)}
+_PIECES = {"span", "sup", "sub", "b", "strong", "small", "em", "i"}
+_BARE_NUMBER = re.compile(r"\d[\d.,]*\s?[kKmMbB]?\+?")
+_LABEL = re.compile(r"[^\W\d_][^\W\d_ ]*(?: [^\W\d_]+)?")
+_HEADING = re.compile(r"(?:^|> )h[1-6]\b")
 _NEXT_WORDS = {"next", "next page", "older", "older posts", "more", "more results", "›", "»", "→",
                "next ›", "next »", "next →", "next >", ">"}
 
@@ -106,6 +110,27 @@ def _attributes(node: Node, base: str) -> dict[str, tuple[str, str]]:
     return out
 
 
+def _in_pieces(node: Node) -> str:
+    """The text of an amount that is written in several pieces, such as "$" and "25"."""
+    parts = _children(node)
+    if len(parts) < 2 or _own_text(node) or not all(
+            c.tag in _PIECES and _own_text(c) and not _children(c) for c in parts):
+        return ""
+    whole = _all_text(node)
+    return whole if re.fullmatch(r"\D{0,4}\d[\d.,\s]*\D{0,4}", whole) else ""
+
+
+def _labelled(node: Node) -> tuple[str, str] | None:
+    """What a bare number and the word beside it say, such as "6.12k" above "likes"."""
+    parts = [_all_text(c) for c in _children(node)]
+    if len(parts) != 2 or _own_text(node):
+        return None
+    for label, number in (parts, parts[::-1]):
+        if _BARE_NUMBER.fullmatch(number) and _LABEL.fullmatch(label):
+            return label, number
+    return None
+
+
 def _fields(block: Node, base: str) -> dict[str, Cell]:
     """Every piece of text in a block, under the path that leads to it."""
     quote = _cut(_all_text(block), MAX_QUOTE)
@@ -123,6 +148,11 @@ def _fields(block: Node, base: str) -> dict[str, Cell]:
 
     def walk(node: Node, path: tuple[str, ...], depth: int) -> None:
         name = " > ".join(path[-3:]) or "text"
+        if whole := _in_pieces(node):
+            put(name, whole)
+            return
+        if pair := _labelled(node):
+            put(*pair)
         if own := _own_text(node):
             whole = _all_text(node)
             put(name, whole if len(whole) <= MAX_VALUE else own)
@@ -202,8 +232,23 @@ def _lists(tree: HTMLParser, base: str) -> list[Group]:
         group = Group("list", [f for b in blocks if (f := _block_fields(b, base))])
         if len(group.rows) >= 3 and group.keys:
             groups.append(group)
-    # A block that says the same things again and again is a section around the real blocks.
-    return sorted(groups, key=lambda g: sum(" #" in k for k in g.keys) * 3 > len(g.keys))
+    def names(group: Group) -> set[str]:
+        return {c.value for row in group.rows for k, c in row.items() if _HEADING.search(k)}
+
+    named = [(g, names(g), sum(" #" in k for k in g.keys) * 3 > len(g.keys)) for g in groups]
+
+    def rank(entry: tuple[Group, set[str], bool]) -> int:
+        """Blocks with a heading of their own come first: a card, and not a piece of one.
+
+        A block that says the same things again and again is a section around the real blocks,
+        when these have names too. Otherwise it is a card with, say, a price per currency.
+        """
+        _, own, repeats = entry
+        if repeats and (not own or any(n and n <= own for _, n, again in named if not again)):
+            return 2
+        return 0 if own else 1
+
+    return [g for g, _, _ in sorted(named, key=rank)]
 
 
 def _span(cell: Node, name: str) -> int:
