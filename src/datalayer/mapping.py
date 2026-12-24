@@ -168,18 +168,19 @@ def _fullest(picked: dict[str, str], group: Group, page: Page,
              names: list[str]) -> tuple[dict[str, str], Group]:
     """The list with every entry, when ``group`` is the sections that these entries stand in.
 
-    A section has the keys of its first entry, so it gives one row for a whole team.
+    A section has the keys of its first entry, so it gives one row for a whole team. Another
+    list of the same names, such as their phone numbers, has other values beside them.
     """
-    def subjects(keys: dict[str, str], g: Group) -> set[str]:
-        return {r[names[0]].value for r in _take(g, keys, names)}
+    def entries(keys: dict[str, str], g: Group) -> set[tuple[tuple[str, str], ...]]:
+        return {tuple((n, r[n].value) for n in names if n in r) for r in _take(g, keys, names)}
 
-    best, known = (picked, group), subjects(picked, group)
+    best, known = (picked, group), entries(picked, group)
     for other in page.groups:
         # The same key, seen from the entry or from the section around it.
         keys = {n: k for n, key in picked.items() for k in other.keys
                 if key == k or key.endswith(f" > {k}")}
         if other.kind == group.kind and len(keys) == len(picked):
-            found = subjects(keys, other)
+            found = entries(keys, other)
             if found > known:
                 best, known = (keys, other), found
     return best
@@ -358,9 +359,12 @@ async def _many(job: Job, site: str, page: Page, text: str) -> tuple[list[Row], 
         picked, group = _fullest(picked, group, page, names)
         if rows := _take(group, picked, names):
             if len(names) >= MANY and len(set(picked.values())) == 1 and model.configured():
-                # Names and nothing about them, such as the versions of the one thing that the
-                # page is about. Then its own facts say more, or the list stays.
-                facts, found_in = await _one(job, page, text)
+                # Only the versions of the one thing that the page is about, with the newest one
+                # in its heading. Then its own facts say more. Any other list of names stays.
+                versions = {r[names[0]].value for r in rows}
+                facts, found_in = await _one(job, page, text) if any(
+                    v in c.value.split() for c in _subjects(page) for v in versions
+                    if re.search(r"\d", v)) else ([], "")
                 if facts and len(facts[0]) > len(names) / 2 and any(
                         same_thing(facts[0][names[0]], c) for c in _subjects(page)):
                     return facts, found_in

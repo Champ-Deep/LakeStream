@@ -375,6 +375,36 @@ async def test_every_entry_counts_and_not_one_for_each_section(brain):
     assert [(r["Name"].value, r["Role"].value) for r in rows] == staff
 
 
+async def test_another_list_of_the_same_people_does_not_take_over(brain):
+    """Its names are the same and one more, but it has phone numbers where the roles were."""
+    def part(title, *people):
+        return f"<h2>{title}</h2><div class='{title}'>" + "".join(
+            f"<div class='c'><h3>{n}</h3><p>{v}</p></div>" for n, v in people) + "</div>"
+
+    staff = [("Ann Lee", "Chief of staff"), ("Bo Chen", "Head of sales"), ("Cy Diaz", "Editor")]
+    page = read(part("Leaders", *staff) + part("Phones", *(
+        (n, f"020 555 010{i}") for i, n in enumerate(["Ann Lee", "Bo Chen", "Cy Diaz", "Di Eng"]))),
+        URL)
+    group = next(i for i, g in enumerate(page.groups) if len(g.rows) == 3)
+    keys = page.groups[group].keys
+    brain.answers = [{"part": group, "columns": {"Name": keys.index("h3"),
+                                                 "Role": keys.index("p")}}]
+    rows, _ = await rows_of(job("Name", "Role"), "s", page, "")
+    assert [(r["Name"].value, r["Role"].value) for r in rows] == staff
+
+
+async def test_a_list_of_names_is_not_replaced_by_the_publisher(brain):
+    page = read("<h1>Private hospitals in Pune</h1><ul>" + "".join(
+        f"<li><a href='/{i}'>Hospital {i} of the city</a></li>" for i in range(5))
+        + "</ul><p>Guide Ltd, 1 Park Road, 020 555 0100</p>", URL)
+    keys = page.groups[0].keys
+    none = {n: -1 for n in ("Address", "Phone", "Website")}
+    brain.answers = [{"part": 0, "columns": {"Name": next(
+        i for i, k in enumerate(keys) if "@" not in k)} | none}]
+    rows, _ = await rows_of(job("Name", *none), "s", page, "1 Park Road, 020 555 0100")
+    assert len(rows) == 5 and len(brain.asked) == 1
+
+
 async def test_a_table_that_has_most_names_is_asked_about_first(brain):
     page = read("<table><tr><th>Node.js</th><th>Codename</th><th>Status</th></tr>"
                 "<tr><td>v26</td><td>Lithium</td><td>LTS</td></tr>"
@@ -411,7 +441,7 @@ async def test_a_value_may_read_like_its_column(brain):
 async def test_the_history_of_one_thing_does_not_stand_for_its_facts(brain):
     def page(head):
         return read(f"<title>{head} · Index</title><h1>{head}</h1><ul>" + "".join(
-            f"<li class='release'><b>1.{i}.0 of the package</b></li>" for i in range(4))
+            f"<li class='release'><b>1.{i}.0</b><i>pre-release</i></li>" for i in range(4))
             + "</ul>", URL)
 
     asked = job("Package", "Version", "Licence", "Author")
