@@ -55,8 +55,9 @@ as a race. It is slower to give up, because it tries three browsers.
 
 A larger test by somebody else is at
 [proxier.com/benchmarks/open-scraping](https://proxier.com/benchmarks/open-scraping). It uses home
-connections, and there the open browsers open far more: between 43% and 100%, depending on
-the kind of protection.
+connections, and there the open browsers open far more. For its best eight tools, that is between
+43% and 100% of the sites behind a known kind of protection, and 20% to 40% of the sites that built
+their own.
 
 ## Run it yourself
 
