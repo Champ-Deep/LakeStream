@@ -36,7 +36,7 @@ from selectolax.parser import HTMLParser
 from src.config.settings import get_settings
 from src.models.scraping import FetchOptions, FetchResult, ScrapingTier
 from src.scraping.fetcher.captcha_detector import detect_captcha
-from src.scraping.parser.limits import bounded
+from src.scraping.parser.limits import bounded, first_tags
 from src.utils.egress import ResolveError, UnsafeURLError, ensure_safe_url
 
 log = structlog.get_logger()
@@ -67,7 +67,7 @@ def _checked(fetch: Callable[..., Awaitable[FetchResult]]) -> Callable[..., Awai
                 tier_used=ScrapingTier.LIGHTPANDA, cost_usd=0.0, duration_ms=0,
             )
         result = await fetch(self, url, options)
-        result.html = bounded(result.html)
+        result.html = await bounded(result.html)
         return result
 
     return checked
@@ -129,7 +129,7 @@ class BaseFetcher(abc.ABC):
         has_mount = bool(_SPA_MOUNT_RE.search(lowered)) or "enable javascript" in lowered
         if not has_mount:
             return False
-        tree = HTMLParser(bounded(html))
+        tree = HTMLParser(first_tags(html))
         for unseen in tree.css("script, style, noscript, template"):
             unseen.decompose()
         text = tree.root.text(separator=" ") if tree.root else ""
