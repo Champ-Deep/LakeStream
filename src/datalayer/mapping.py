@@ -164,6 +164,28 @@ def _take(group: Group, picked: dict[str, str], names: list[str]) -> list[Row]:
     return rows
 
 
+def _fullest(picked: dict[str, str], group: Group, page: Page,
+             names: list[str]) -> tuple[dict[str, str], Group]:
+    """The list with every entry, when ``group`` is the sections that these entries stand in.
+
+    A section has the keys of its first entry, so it gives one row for a whole team. Another
+    list of the same names, such as their phone numbers, has other values beside them.
+    """
+    def entries(keys: dict[str, str], g: Group) -> set[tuple[tuple[str, str], ...]]:
+        return {tuple((n, r[n].value) for n in names if n in r) for r in _take(g, keys, names)}
+
+    best, known = (picked, group), entries(picked, group)
+    for other in page.groups:
+        # The same key, seen from the entry or from the section around it.
+        keys = {n: k for n, key in picked.items() for k in other.keys
+                if key == k or key.endswith(f" > {k}")}
+        if other.kind == group.kind and len(keys) == len(picked):
+            found = entries(keys, other)
+            if found > known:
+                best, known = (keys, other), found
+    return best
+
+
 async def _choose(job: Job, names: list[str], groups: list[Group]) -> tuple[int, dict[str, str]]:
     """Which part of the page holds the rows, and which of its keys is which column."""
     lines, keys = [], []
@@ -205,6 +227,11 @@ async def _choose(job: Job, names: list[str], groups: list[Group]) -> tuple[int,
         if name in links and f"{key} @href" in keys[part]:
             picked[name] = f"{key} @href"
         elif name not in links and "@href" in key:
+            del picked[name]
+    # The heading of a table is not a value below it.
+    for name, key in list(picked.items()):
+        if re.search(r"(^|> )th( #\d+)?$", key) and all(
+                _word(r[key].value) == _word(name) for r in groups[part].rows if key in r):
             del picked[name]
     # A block has many links. A column called "Link" means the one on the row's own name.
     own = f"{picked.get(names[0])} @href"
@@ -272,7 +299,9 @@ async def _one(job: Job, page: Page, text: str) -> tuple[list[Row], str]:
     missing = [n for n in job.names if n not in row]
     if missing and said and model.configured():
         picked = (await _choose(job, missing, [Group("facts", [said])]))[1]
-        row |= {n: said[k] for n, k in picked.items()}
+        # One fact answers one column, so "httpx 1.2" is not the version as well as the name.
+        keys = list(picked.values())
+        row |= {n: said[k] for i, (n, k) in enumerate(picked.items()) if k not in keys[:i]}
     found_in = "facts" if row else "text"
     missing = [n for n in job.names if n not in row]
     if missing and model.configured():
@@ -314,15 +343,31 @@ async def _many(job: Job, site: str, page: Page, text: str) -> tuple[list[Row], 
     matches = [(by_name(names, g), g) for g in page.groups]
     picked, group = max(matches, key=lambda m: len(m[0]), default=({}, None))
     if len(picked) < len(names) and model.configured() and page.groups:
-        part, chosen = await _choose(job, names, page.groups)
+        # A part with half of the names is the one to ask about, before all of them.
+        first = [group] if len(picked) >= 2 and len(picked) * 2 >= len(names) else page.groups
+        part, chosen = await _choose(job, names, first)
+        if names[0] not in chosen and names[0] not in picked and first is not page.groups:
+            first = page.groups
+            part, chosen = await _choose(job, names, first)
         # The name of a key is a better reason than a guess, when both chose the same part.
         if part >= 0 and names[0] in chosen:
-            same = page.groups[part] is group
-            picked, group = (chosen | picked if same else chosen), page.groups[part]
+            same = first[part] is group
+            picked, group = (chosen | picked if same else chosen), first[part]
         elif names[0] not in picked:
             picked = {}
     if group is not None and names[0] in picked:
+        picked, group = _fullest(picked, group, page, names)
         if rows := _take(group, picked, names):
+            if len(names) >= MANY and len(set(picked.values())) == 1 and model.configured():
+                # Only the versions of the one thing that the page is about, with the newest one
+                # in its heading. Then its own facts say more. Any other list of names stays.
+                versions = {r[names[0]].value for r in rows}
+                facts, found_in = await _one(job, page, text) if any(
+                    v in c.value.split() for c in _subjects(page) for v in versions
+                    if re.search(r"\d", v)) else ([], "")
+                if facts and len(facts[0]) > len(names) / 2 and any(
+                        same_thing(facts[0][names[0]], c) for c in _subjects(page)):
+                    return facts, found_in
             job.known[site] = (group.kind, picked)
             return rows, group.kind
     if not model.configured():
