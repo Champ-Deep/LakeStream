@@ -82,7 +82,10 @@ class DataLayer:
             self.datasets[id]["status"] = "cancelled"
         if part == ["rows"]:
             at = int(request.url.params["cursor"] or 0)
-            row = {name: {"value": v, "quote": q} for name, (v, q) in self.rows[at].items()}
+            row = {
+                name: dict(zip(("value", "quote", "source_url"), cell, strict=False))
+                for name, cell in self.rows[at].items()
+            }
             more = str(at + 1) if at + 1 < len(self.rows) else None
             return httpx.Response(
                 200,
@@ -285,6 +288,24 @@ async def test_the_excel_file_has_numbers_and_the_proof_of_each_value(ann, layer
     assert len(proofs) == 5
     assert proofs[1] == [
         2, "=Price", "$1,200.50", "for $1,200.50 a year", "https://shop.example/pricing"]
+
+
+async def test_a_value_from_the_page_behind_a_row_names_that_page(ann, layer):
+    own = "https://shop.example/pro"
+    layer.rows = [
+        {"Plan": ("Pro", "Pro $9"), "=Price": ("$9", "Price: $9", own)},
+        {"Plan": ("Free", "Free")},
+    ]
+    id = (await _start(ann)).json()["id"]
+    answer = await ann.http.get(f"/api/collections/{id}/export.csv")
+    head, one, two = csv.reader(io.StringIO(answer.text.removeprefix("\ufeff")))
+    at = head.index("'=Price: its page")
+    assert (one[at], two[at]) == (own, "") and "Plan: its page" not in head
+
+    answer = await ann.http.get(f"/api/collections/{id}/export.xlsx")
+    sheet = load_workbook(io.BytesIO(answer.content))["Sources"]
+    pages = {row[1].value: row[4].value for row in sheet.iter_rows(min_row=2, max_row=3)}
+    assert pages == {"Plan": "https://shop.example/pricing", "=Price": own}
 
 
 @pytest.mark.parametrize(

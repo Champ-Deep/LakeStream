@@ -189,3 +189,71 @@ def test_where_a_name_leads():
     at = [mapping.own_page({"Plan": Cell(n, n), "Price": Cell(p, p)}, "Plan", page)
           for n, p in (("Basic", "$5"), ("Pro", "$9"))]
     assert at == [None, None]
+
+
+def cards(*names, words="View bio"):
+    return "<main>" + "".join(
+        f'<div class="card"><h3 class="name">{n}</h3><p class="role">Role of {n}</p>'
+        f'<a class="more" href="/people/{n.lower()}">{words}</a></div>' for n in names) + "</main>"
+
+
+async def test_a_button_beside_the_name_leads_to_the_page(shop, collect, see):  # noqa: F811
+    shop.pages[LIST] = "<table><tr><th>Plan</th><th>Price</th><th>Seats</th></tr>" + "".join(
+        f"<tr><td>{n}</td><td>{p}</td><td>{link('See seats', f'/plans/{n.lower()}')}</td></tr>"
+        for n, p in (("Basic", "$5"), ("Pro", "$9"), ("Team", "$20"))) + "</table>"
+    assert values(await see(await collect(), "/rows"), "Seats") == ["1", "5", "50"]
+
+
+def test_the_words_of_a_button_are_no_value():
+    group = read(cards("Ada", "Grace", "Alan"), LIST).groups[0]
+    name, bio = (next(k for k in group.keys if k.endswith(e)) for e in (".name", ".more"))
+    picked = {"Name": name, "Biography": bio}
+    assert all("Biography" not in r for r in mapping._take(group, picked, ["Name", "Biography"]))
+    # A category has the same words and the same address in every row, and is one.
+    same = read(cards("Ada", "Grace", "Alan").replace("/people/", "/team#"), LIST).groups[0]
+    for row in same.rows:
+        row[f"{bio} @href"] = Cell(f"{SHOP}/team", "Team")
+    assert all("Biography" in r for r in mapping._take(same, picked, ["Name", "Biography"]))
+
+
+def test_the_small_print_of_an_entry_is_no_list_of_its_own():
+    def package(i):
+        return (f'<div class="pkg"><h3><a href="/p/{i}">pack{i}</a></h3><p class="meta">'
+                f'<span class="b">version <a class="v" href="/p/{i}/v">1.{i}.0 released</a></span>'
+                f'<span class="b"><img class="ok" alt="verified"><a class="w" href="/w/{i}">'
+                f'publisher number {i}</a></span><span class="b">MIT licence, variant {i}'
+                f'</span></p></div>')
+    page = read("<main>" + "".join(package(i) for i in range(6)) + "</main>", LIST)
+    small = [g for g in page.groups if len(g.rows) > 6]
+    assert small and all(mapping._is_pieces(g, page) for g in small)
+    assert not any(mapping._is_pieces(g, page) for g in page.groups if len(g.rows) == 6)
+
+
+async def test_an_address_is_the_last_answer_for_a_licence(monkeypatch):
+    async def ask(system, user, shape, size):
+        return {"part": 0, "columns": {"License": -1}} if "part" in shape["properties"] else {
+            "rows": [{"License": said}]}
+
+    monkeypatch.setattr(mapping.model, "ask", ask)
+    monkeypatch.setattr(mapping.model, "configured", lambda: True)
+    page = read(own("Pack", License=f"{SHOP}/license", Logo=f"{SHOP}/logo.png"), LIST)
+    names = ["License", "Logo"]
+    for said, got in (("MIT", "MIT"), (None, f"{SHOP}/license")):
+        job = mapping.Job("Packages", [{"name": n, "description": ""} for n in names], False)
+        row = await mapping.more_of(job, "s", "Pack", names, page, "Pack is under MIT")
+        assert {n: c.value for n, c in row.items()} == {"License": got, "Logo": f"{SHOP}/logo.png"}
+
+
+async def test_the_label_of_a_number_is_its_column_when_the_model_misses_it(monkeypatch):
+    async def ask(system, user, shape, size):
+        return {"part": 0, "columns": {"Name": 0, "Likes": -1}}
+
+    monkeypatch.setattr(mapping.model, "ask", ask)
+    monkeypatch.setattr(mapping.model, "configured", lambda: True)
+    page = read("<ul>" + "".join(
+        f"<li><h3>Package {n}</h3><a class='s'><div><b>{i}.1k</b></div><div class='l'>likes</div>"
+        "</a></li>" for i, n in enumerate("abcd")) + "</ul>", LIST)
+    job = mapping.Job("Packages", [{"name": n, "description": ""} for n in ("Name", "Likes")],
+                      False)
+    rows, _ = await mapping.rows_of(job, "s", page, "")
+    assert [r["Likes"].value for r in rows] == ["0.1k", "1.1k", "2.1k", "3.1k"]
