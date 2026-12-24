@@ -5,14 +5,18 @@ import asyncpg
 from src.models.domain_metadata import DomainMetadata
 
 
-def _asked_for(alias: str, position: int) -> str:
-    """SQL: the user has a job for this domain, or for the site that it is a host of."""
-    asked = "split_part(regexp_replace(lower(j.domain), '^https?://(www\\.)?', ''), '/', 1)"
-    return (
-        f"EXISTS (SELECT 1 FROM scrape_jobs j WHERE j.user_id = ${position} AND "
-        f"({alias}.domain = {asked} OR "
-        f"right({alias}.domain, length({asked}) + 1) = '.' || {asked}))"
-    )
+def _used_by(position: int) -> str:
+    """SQL: the user asked for exactly this host, or has a record from it.
+
+    A longer or shorter name is another site: "com" is not everything under it.
+    """
+    asked = "split_part(regexp_replace(lower(domain), '^https?://', ''), '/', 1)"
+    bare = f"regexp_replace({asked}, '^www\\.', '')"
+    return f"""dm.domain IN (
+        SELECT {bare} FROM scrape_jobs WHERE user_id = ${position}
+        UNION SELECT 'www.' || {bare} FROM scrape_jobs WHERE user_id = ${position}
+        UNION SELECT split_part(regexp_replace(lower(url), '^https?://', ''), '/', 1)
+        FROM scraped_data WHERE user_id = ${position} AND url IS NOT NULL)"""
 
 
 async def get_domain_metadata(
@@ -23,7 +27,7 @@ async def get_domain_metadata(
     owned = ""
     if user_id is not None:
         vals.append(user_id)
-        owned = f" AND {_asked_for('dm', 2)}"
+        owned = f" AND {_used_by(2)}"
     row = await pool.fetchrow(f"SELECT * FROM domain_metadata dm WHERE domain = $1{owned}", *vals)
     if row is None:
         return None
@@ -88,7 +92,7 @@ async def list_domains(
     owned = ""
     if user_id is not None:
         vals.append(user_id)
-        owned = f"WHERE {_asked_for('dm', 3)}"
+        owned = f"WHERE {_used_by(3)}"
     order = "DESC" if sort_by != "domain" else "ASC"
     rows = await pool.fetch(
         f"SELECT * FROM domain_metadata dm {owned} "

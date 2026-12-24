@@ -343,6 +343,32 @@ async def test_domain_lists_show_only_what_you_scraped(pool, ann, ben, admin):
     assert (await ann.http.get(f"/api/domains/{theirs}/stats")).status_code == 404
 
 
+async def test_asking_for_a_suffix_shows_nobody_elses_sites(pool, ann, ben):
+    mark = uuid4().hex[:8]
+    site, shop = f"ann-{mark}.com", f"ann-{mark}.github.io"
+    for domain in (site, shop):
+        await domain_queries.upsert_domain_metadata(pool, domain)
+        await ann.job(domain)
+    for suffix in ("com", "github.io", "https://com/"):
+        await ben.job(suffix)
+
+    assert (await ben.http.get("/api/domains")).json() == []
+    assert (await ben.http.get(f"/api/domains/{site}/stats")).status_code == 404
+    assert "ann-" not in (await ben.http.get("/domains")).text
+
+
+async def test_a_host_that_a_scrape_led_to_is_listed(pool, ann, ben):
+    host = f"blog.{uuid4().hex[:8]}.example"
+    await domain_queries.upsert_domain_metadata(pool, host)
+    await batch_insert_scraped_data(pool, [{
+        "job_id": await ann.job(host.removeprefix("blog.")), "domain": host,
+        "data_type": "article", "url": f"https://{host}/post", "title": "Post", "metadata": {},
+        "org_id": ann.org_id, "user_id": ann.user_id}])
+
+    assert [d["domain"] for d in (await ann.http.get("/api/domains")).json()] == [host]
+    assert (await ben.http.get("/api/domains")).json() == []
+
+
 # --- job boards
 
 
