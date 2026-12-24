@@ -57,7 +57,7 @@ cp .env.example .env
 python -m src.db.migrate
 
 # 4. Start API (terminal 1)
-uvicorn src.server:app --host 0.0.0.0 --port 3000
+uvicorn src.server:app --no-proxy-headers --host 0.0.0.0 --port 3000
 
 # 5. Start worker (terminal 2)
 arq src.queue.worker.WorkerSettings

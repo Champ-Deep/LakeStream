@@ -1,19 +1,13 @@
 """Two organisations on one real database: neither sees, changes or uses what is the other's."""
 
-import asyncio
 import hashlib
 import json
 from types import SimpleNamespace
-from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-import asyncpg
 import httpx
 import pytest
 
-from src.config.settings import get_settings
-from src.db import pool as db_pool
-from src.db.migrate import run_migrations
 from src.db.queries import domains as domain_queries
 from src.db.queries.jobs import create_job, get_job, update_job_status
 from src.db.queries.scraped_data import batch_insert_scraped_data
@@ -22,26 +16,6 @@ from src.services.auth import create_access_token
 
 SEARCH = {"query": "crm vendors", "data_types": ["article"]}
 PAGE = "https://shared.example/pricing"
-
-
-@pytest.fixture(scope="module")
-def database(postgres):
-    """A database with the app's own migrations, shared by the tests of this file."""
-    name = f"ls_{uuid4().hex}"
-    url = urlsplit(postgres)._replace(path=f"/{name}").geturl()
-
-    async def on_server(command: str) -> None:
-        server = await asyncpg.connect(postgres)
-        await server.execute(command)
-        await server.close()
-
-    with pytest.MonkeyPatch.context() as env:
-        env.setenv("DATABASE_URL", url)
-        env.delenv("ADMIN_PASSWORD", raising=False)
-        asyncio.run(on_server(f"CREATE DATABASE {name}"))
-        asyncio.run(run_migrations())
-        yield url
-    asyncio.run(on_server(f"DROP DATABASE {name} WITH (FORCE)"))
 
 
 class Queue:
@@ -94,14 +68,6 @@ class _Awaitable:
 
     def __getattr__(self, name):
         return getattr(self._queue, name)
-
-
-@pytest.fixture
-async def pool(database, monkeypatch):
-    monkeypatch.setattr(get_settings(), "database_url", database)
-    monkeypatch.setattr(db_pool, "_pool", None)
-    yield await db_pool.get_pool()
-    await db_pool.close_pool()
 
 
 class Member:

@@ -6,17 +6,18 @@ Endpoints:
 - GET /auth/me - Get current user profile
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
+from src.api.client_address import client_address
 from src.api.middleware.auth import get_current_user
 from src.db.pool import get_pool
 from src.db.queries.users import (
     get_organization,
-    get_user_by_email,
     update_last_login,
 )
 from src.models.auth import LoginRequest, LoginResponse, UserProfile
-from src.services.auth import create_access_token, verify_password
+from src.services.auth import create_access_token
+from src.services.sign_in import WINDOW_MINUTES, TooManyAttemptsError, sign_in
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -31,7 +32,7 @@ async def signup():
 
 
 @router.post("/login", response_model=LoginResponse)
-async def login(request: LoginRequest):
+async def login(request: LoginRequest, http: Request):
     """Login with email and password.
 
     Args:
@@ -43,6 +44,7 @@ async def login(request: LoginRequest):
     Raises:
         HTTPException 401: If credentials are invalid
         HTTPException 403: If account is disabled
+        HTTPException 429: After too many wrong passwords
 
     Example:
         POST /api/auth/login
@@ -68,9 +70,15 @@ async def login(request: LoginRequest):
 
     pool = await get_pool()
 
-    # Get user by email
-    user = await get_user_by_email(pool, request.email)
-    if not user or not verify_password(request.password, user.password_hash):
+    try:
+        user = await sign_in(pool, request.email, request.password, client_address(http))
+    except TooManyAttemptsError as e:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=e.message,
+            headers={"Retry-After": str(WINDOW_MINUTES * 60)},
+        ) from e
+    if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
 
     # Check if account is active
@@ -160,10 +168,9 @@ async def get_current_user_profile(user=Depends(get_current_user)):
 
 
 @router.post("/logout")
-async def logout():
-    """Logout user by clearing JWT cookie.
+async def logout(request: Request):
+    """Logout user by clearing the JWT cookie and the web session.
 
-    This endpoint clears the access_token cookie, effectively logging out the user.
     The client should redirect to /login after successful logout.
 
     Returns:
@@ -177,6 +184,7 @@ async def logout():
             "message": "Logged out successfully"
         }
     """
+    request.session.clear()
     response = Response(
         content='{"message": "Logged out successfully"}',
         media_type="application/json",

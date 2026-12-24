@@ -1,10 +1,10 @@
-"""Login, signup and logout routes."""
-
+"""Login and logout routes."""
 
 import structlog
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from src.api.client_address import client_address
 from src.api.routes.web._shared import (
     _auth_user_id,
     _clerk_frontend_api,
@@ -54,28 +54,28 @@ async def login_submit(
         )
 
     from src.db.pool import get_pool
-    from src.db.queries.users import get_user_by_email
-    from src.services.auth import verify_password
+    from src.db.queries.users import update_last_login
+    from src.services.sign_in import TooManyAttemptsError, sign_in
 
-    pool = await get_pool()
-    user = await get_user_by_email(pool, email)
-
-    if not user or not verify_password(password, user.password_hash):
+    def refused(error: str, status_code: int):
         return get_templates().TemplateResponse(
             request,
             "pages/login.html",
-            {"request": request, "error": "Invalid email or password", "email": email},
-            status_code=401,
+            {"request": request, "error": error, "email": email},
+            status_code=status_code,
         )
 
+    pool = await get_pool()
+    try:
+        user = await sign_in(pool, email, password, client_address(request))
+    except TooManyAttemptsError as e:
+        return refused(e.message, 429)
+    if not user:
+        return refused("Invalid email or password", 401)
     if not user.is_active:
-        return get_templates().TemplateResponse(
-            request,
-            "pages/login.html",
-            {"request": request, "error": "Account is disabled", "email": email},
-            status_code=403,
-        )
+        return refused("Account is disabled", 403)
 
+    await update_last_login(pool, user.id)
     request.session["user_id"] = str(user.id)
     request.session["org_id"] = str(user.org_id)
     request.session["role"] = user.role
@@ -92,109 +92,8 @@ async def login_submit(
     response.set_cookie(
         "access_token",
         token,
-        httponly=False,  # must be JS-readable so getAuthHeaders() can build Bearer header
-        samesite="lax",
-        max_age=cfg.access_token_expire_hours * 3600,
-    )
-    return response
-
-
-@router.get("/signup", response_class=HTMLResponse)
-async def signup_page(request: Request):
-    """Signup page. Under Clerk, sign-up lives in the Clerk widget on /login."""
-    from src.config.settings import get_settings
-
-    if get_settings().auth_provider == "clerk":
-        return RedirectResponse(url="/login", status_code=302)
-    if request.session.get("user_id"):
-        return RedirectResponse(url="/", status_code=302)
-    return get_templates().TemplateResponse(
-        request,
-        "pages/signup.html",
-        {"request": request, "error": None, "email": None, "full_name": None, "org_name": None},
-    )
-
-
-@router.post("/signup")
-async def signup_submit(
-    request: Request,
-    email: str = Form(...),
-    password: str = Form(...),
-    full_name: str = Form(...),
-    org_name: str = Form(...),
-):
-    """Handle signup form submission."""
-    from src.config.settings import get_settings
-
-    if get_settings().auth_provider == "clerk":
-        raise HTTPException(status_code=410, detail="Signup is handled by Clerk; use /login.")
-
-    from src.db.pool import get_pool
-    from src.db.queries.users import create_organization, create_user, get_user_by_email
-    from src.services.auth import hash_password
-
-    pool = await get_pool()
-
-    # Check if email already exists
-    existing = await get_user_by_email(pool, email)
-    if existing:
-        return get_templates().TemplateResponse(
-            request,
-            "pages/signup.html",
-            {
-                "request": request,
-                "error": "Email already registered",
-                "email": email,
-                "full_name": full_name,
-                "org_name": org_name,
-            },
-            status_code=400,
-        )
-
-    if len(password) < 8:
-        return get_templates().TemplateResponse(
-            request,
-            "pages/signup.html",
-            {
-                "request": request,
-                "error": "Password must be at least 8 characters",
-                "email": email,
-                "full_name": full_name,
-                "org_name": org_name,
-            },
-            status_code=400,
-        )
-
-    # Create org + user
-    org = await create_organization(pool, org_name)
-    password_hash = hash_password(password)
-    user = await create_user(
-        pool,
-        email=email,
-        password_hash=password_hash,
-        full_name=full_name,
-        org_id=org.id,
-        role="org_owner",
-    )
-
-    # Log them in
-    request.session["user_id"] = str(user.id)
-    request.session["org_id"] = str(user.org_id)
-    request.session["role"] = user.role
-    request.session["email"] = user.email
-    request.session["is_admin"] = user.is_admin
-    request.session["full_name"] = user.full_name or user.email
-
-    from src.config.settings import get_settings
-    from src.services.auth import create_access_token
-
-    cfg = get_settings()
-    token = create_access_token(user.id, user.org_id, user.role, is_admin=user.is_admin)
-    response = RedirectResponse(url="/", status_code=302)
-    response.set_cookie(
-        "access_token",
-        token,
-        httponly=False,
+        httponly=True,
+        secure=cfg.secure_cookies,
         samesite="lax",
         max_age=cfg.access_token_expire_hours * 3600,
     )

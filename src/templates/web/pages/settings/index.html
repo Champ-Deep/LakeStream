@@ -485,8 +485,7 @@
       } catch (e) { /* fall back to __session cookie */ }
       return headers;
     }
-    const token = document.cookie.split('; ').find(c => c.startsWith('access_token='))?.split('=')[1];
-    if (token) headers['Authorization'] = `Bearer ${token}`;
+    // The browser sends the sign-in cookie by itself; scripts cannot read it.
     return headers;
   }
 

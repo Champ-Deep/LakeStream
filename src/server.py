@@ -1,4 +1,3 @@
-import os
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -69,37 +68,31 @@ from src.api.middleware.rate_limit import (  # noqa: E402
 )
 from src.config.settings import get_settings as _get_settings  # noqa: E402
 
-# Innermost: runs after auth, sees request.state.user_id (credit check + metering)
+# Innermost: run after auth and see request.state.user_id (credit check + metering,
+# and a request limit for each key, user or address)
 app.add_middleware(UsageMeteringMiddleware)
+app.add_middleware(RateLimitMiddleware)
 app.add_middleware(TenantContextMiddleware)
 _settings = _get_settings()
-_is_production = bool(
-    os.environ.get("RAILWAY_PUBLIC_DOMAIN") or os.environ.get("RAILWAY_ENVIRONMENT")
-)
 app.add_middleware(
     SessionMiddleware,
     # Distinct session secret when set; falls back to jwt_secret for compatibility.
     secret_key=_settings.session_secret or _settings.jwt_secret,
     session_cookie="ls_session",
-    https_only=_is_production,
+    https_only=_settings.secure_cookies,
     same_site="lax",
     max_age=86400,  # 24 hours
 )
-# Rate limiting: outside session/auth so 429s are served cheaply, inside CORS.
-app.add_middleware(RateLimitMiddleware)
 # Gzip: sits just inside CORS so every route response is compressed. Batch
 # poll payloads are highly repetitive JSON and shrink roughly 8-12x.
 app.add_middleware(GZipMiddleware, minimum_size=1000)
-# CORS: outermost middleware (added last in Starlette LIFO) — handles preflight
-# before auth. Allows Chrome extensions + local dev + Railway domains + Clerk.
-_cors_regex = r"(chrome-extension://.*|http://localhost:\d+|https://.*\.up\.railway\.app"
-if _settings.clerk_domain:
-    _cors_regex += r"|https://" + _settings.clerk_domain.replace(".", r"\.")
-_cors_regex += r")"
+# CORS: outermost middleware (added last in Starlette LIFO), handles preflight
+# before auth. No credentials: another site can never use a visitor's cookies here.
+# The Chrome extension sends its own API key, so any extension may ask.
 app.add_middleware(
     CORSMiddleware,
-    allow_origin_regex=_cors_regex,
-    allow_credentials=True,
+    allow_origins=[o.strip() for o in _settings.cors_origins.split(",") if o.strip()],
+    allow_origin_regex=r"chrome-extension://[a-p]{32}",
     allow_methods=["*"],
     allow_headers=["Authorization", "Content-Type", "X-API-Key"],
 )
