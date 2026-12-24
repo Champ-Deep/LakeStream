@@ -17,7 +17,7 @@ stay on the same address.
    | `DATA_LAYER_SEARCH_URL` | The address of a LakeCurrent or SearXNG server. SearXNG needs its `json` format switched on. |
    | `DATA_LAYER_TREG_KEY` | A Treg token. Leave it empty and paid lookups answer 503. |
    | `DATA_LAYER_HARBINGER_WEBHOOK_SECRETS` | Only for events from Harbinger, see [Bounces from Harbinger](#bounces-from-harbinger) |
-   | `DATA_LAYER_MODEL_URL` | Only for [datasets](#datasets): the language model on our own server |
+   | `DATA_LAYER_MODEL_URL` | Required for [datasets](#datasets): the language model on our own server. Leave it empty only when nobody collects datasets. |
    | `ADAPTER_API_TOKEN` | Only for the older `/fetch` and `/rows` |
 
 2. Start it. The tables are created on the first start.
@@ -81,10 +81,15 @@ The checks show that a value stands on the page. They do not show that it is the
 model can still pick the wrong column. Look at the proof of a few rows before you use a new
 dataset.
 
-**The model.** Any OpenAI-style server of our own. `docker compose ... --profile model up -d`
+**The model is required.** Any OpenAI-style server of our own. `docker compose ... --profile model up -d`
 starts llama.cpp with `./models/model.gguf`; set `DATA_LAYER_MODEL_URL=http://model:8080/v1`.
 Never put an address there that bills for each call: these calls are not under the spend caps.
-Without a model, step 1 still works and other pages say `needs_model`.
+Without a model a plan is refused with 503, and a dataset gets rows only from pages whose own
+names are the columns' names. That is rare: even a plain list of books gives none, and its page
+says `needs_model`. The server logs `data_layer_has_no_model` at each start.
+
+**One row for each page.** With `one_row_per_page`, a page gives one row about its own subject.
+When the row found is only one entry of a list on that page, the page gives all entries instead.
 
 **Limits.** 200 pages and 2,000 rows for each dataset, 2 hours, 20 open datasets for each
 product, 2 running at once (`DATA_LAYER_DATASET_RUNS`), one page at a time for each site with a

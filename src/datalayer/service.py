@@ -123,7 +123,7 @@ async def fetch_page(url: str, max_chars: int, fresh: bool) -> dict[str, Any]:
         pass  # a dead name is an answer about the page, not a mistake in the request
     except UnsafeURLError as e:
         # Which address a private name points to is not the caller's business.
-        raise ApiError("invalid_request", "url: this address is not on the public web",
+        raise ApiError("invalid_request", f"This address is not on the public web: {url[:200]}",
                        "url") from e
     except ValueError as e:
         raise ApiError("invalid_request", "url: this is not a valid address", "url") from e

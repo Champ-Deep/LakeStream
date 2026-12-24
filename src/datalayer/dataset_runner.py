@@ -42,6 +42,9 @@ _AWAY = (asyncpg.PostgresError, asyncpg.InterfaceError, OSError)  # the database
 async def work() -> None:
     """Run datasets for as long as the service runs."""
     if get_settings().data_layer_database_url:
+        if not model.configured():
+            log.warning("data_layer_has_no_model", hint="Set DATA_LAYER_MODEL_URL. Without it "
+                        "nothing can be planned and most pages give no rows.")
         await asyncio.gather(*(_worker() for _ in range(get_settings().data_layer_dataset_runs)))
 
 
@@ -186,7 +189,7 @@ class _Run:
         site = urlsplit(page["url"]).netloc
         async with self.sites.setdefault(site, asyncio.Lock()):
             try:
-                seen, rows, found_in, next_url = await self._read(page["url"], site)
+                seen, rows, found_in, next_url = await self._read(page, site)
             except _AWAY:
                 raise
             except Exception as e:  # one odd page must not cost the others
@@ -197,8 +200,9 @@ class _Run:
             await asyncio.sleep(SITE_PAUSE)
 
     async def _read(
-        self, url: str, site: str,
+        self, waiting: Any, site: str,
     ) -> tuple[dict[str, Any], list[mapping.Row], str, str | None]:
+        url = waiting["url"]
         try:
             await ensure_safe_url(url)
         except ResolveError:
@@ -210,7 +214,9 @@ class _Run:
             return seen, [], "", None
         page = await asyncio.to_thread(extract.read, seen["html"], url)
         try:
-            rows, found_in = await mapping.rows_of(self.job, site, page, seen["text"] or "")
+            rows, found_in = await mapping.rows_of(
+                self.job, site, page, seen["text"] or "",
+                continued=waiting["found_by"] == "next_page")
         except mapping.NeedsModelError:
             return seen | {"problem": "needs_model"}, [], "", None
         except model.ModelError:

@@ -11,12 +11,16 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
+import structlog
+
 from src.datalayer import model, service
 from src.datalayer.cache import clean, key_hash
 from src.datalayer.db import get_pool, write_audit
 from src.datalayer.errors import ApiError
 from src.datalayer.keys import Key
 from src.utils.egress import ResolveError, UnsafeURLError, ensure_safe_url
+
+log = structlog.get_logger()
 
 KEEP_DAYS = 30
 MAX_OPEN = 20  # datasets a product may have waiting or running
@@ -80,8 +84,8 @@ def _row_number(value: str) -> int:
 async def plan(task: str) -> dict[str, Any]:
     """Columns and searches for a task, for a person to check. Nothing is stored or read."""
     if not model.configured():
-        raise ApiError("unavailable", "Planning needs a language model, and this server has none. "
-                       "Give the columns and the pages yourself.")
+        log.warning("data_layer_has_no_model", hint="Set DATA_LAYER_MODEL_URL.")
+        raise ApiError("unavailable", "Collecting is not available right now")
     text = {"type": "string", "maxLength": 200}
     try:
         got = await model.ask(
@@ -90,8 +94,9 @@ async def plan(task: str) -> dict[str, Any]:
             "that the task asks for or clearly needs. Write 1 to 5 web searches that find pages "
             "that hold the answers. Put a year in a search only when the task has one. When a row "
             "belongs to something, such as a plan to its company, that is a column too. "
-            "one_row_per_page is true when each page is about one single thing, and false when a "
-            "page can list many.",
+            "one_row_per_page is true only when each page is about one single thing, such as one "
+            "company's own site. It is false when a page can list many, and always when the task "
+            "asks for every or all things on a page or site.",
             f"Today is {datetime.now(UTC):%d %B %Y}.\nTask: {task}",
             {"type": "object", "additionalProperties": False,
              "required": ["name", "columns", "searches", "one_row_per_page"],
@@ -132,10 +137,10 @@ async def _addresses(urls: list[str]) -> list[str]:
         except ResolveError:
             pass  # told as the page's own problem later
         except UnsafeURLError as e:
-            raise ApiError("invalid_request", f"{field}: this address is not on the public web",
+            raise ApiError("invalid_request", f"This address is not on the public web: {url[:200]}",
                            field) from e
         except ValueError as e:
-            raise ApiError("invalid_request", f"{field}: this is not a valid address",
+            raise ApiError("invalid_request", f"This is not a valid address: {url[:200]}",
                            field) from e
         return url
     return list(dict.fromkeys(await asyncio.gather(*(one(i, u) for i, u in enumerate(urls)))))
