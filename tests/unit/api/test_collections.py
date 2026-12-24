@@ -1,0 +1,225 @@
+"""The Collect screens on a real database, with a data layer that keeps datasets in memory."""
+
+import csv
+import io
+import json
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from src.config.settings import get_settings
+from src.services import collect
+
+from .test_two_organisations import _member
+
+ASK = {
+    "task": "Every plan with its price",
+    "columns": [{"name": "Plan"}, {"name": "=Price"}],
+    "urls": ["https://shop.example/pricing"],
+}
+
+
+class DataLayer:
+    """Answers as the data layer's API does."""
+
+    def __init__(self) -> None:
+        self.datasets: dict[str, dict] = {}
+        self.started: dict[str, str] = {}
+        self.keys: set[str] = set()
+        self.calls = 0
+        self.broken: httpx.Response | None = None
+        self.rows = [{"Plan": ("Basic", "Basic $5"), "=Price": ("$5", "Basic $5")}]
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.calls += 1
+        self.keys.add(request.headers["authorization"])
+        if self.broken:
+            return self.broken
+        path = request.url.path.removeprefix("/api/v1")
+        if path == "/dataset-plans":
+            return httpx.Response(200, json={"name": "Plans", "columns": [], "searches": []})
+        if path == "/datasets" and request.method == "GET":
+            return httpx.Response(200, json={"data": list(self.datasets.values())})
+        if path == "/datasets":
+            asked = json.loads(request.content)
+            id = self.started.setdefault(request.headers["idempotency-key"], str(uuid4()))
+            self.datasets.setdefault(
+                id,
+                {
+                    "id": id,
+                    "status": "running",
+                    "name": asked["name"] or "Plans",
+                    "task": asked["task"],
+                    "columns": asked["columns"],
+                    "rows": 1,
+                    "pages_read": 1,
+                },
+            )
+            return httpx.Response(202, json=self.datasets[id])
+        _, _, id, *part = path.split("/")
+        if part == ["cancel"]:
+            self.datasets[id]["status"] = "cancelled"
+        if part == ["rows"]:
+            at = int(request.url.params["cursor"] or 0)
+            row = {name: {"value": v, "quote": q} for name, (v, q) in self.rows[at].items()}
+            more = str(at + 1) if at + 1 < len(self.rows) else None
+            return httpx.Response(
+                200,
+                json={
+                    "next_cursor": more,
+                    "data": [
+                        {
+                            "id": str(uuid4()),
+                            "source_url": "https://shop.example/pricing",
+                            "fetched_at": datetime.now(UTC).isoformat(),
+                            "cells": row,
+                        }
+                    ],
+                },
+            )
+        return httpx.Response(200, json=self.datasets[id])
+
+
+@pytest.fixture
+def layer(monkeypatch):
+    layer = DataLayer()
+    client = httpx.AsyncClient
+    monkeypatch.setattr(
+        collect.httpx,
+        "AsyncClient",
+        lambda **given: client(
+            **(
+                given
+                if "transport" in given
+                else {**given, "transport": httpx.MockTransport(layer)}
+            )
+        ),
+    )
+    monkeypatch.setattr(get_settings(), "data_layer_url", "http://data.internal")
+    monkeypatch.setattr(get_settings(), "data_layer_key", "test-key")
+    monkeypatch.setattr(collect, "_seen", {})
+    return layer
+
+
+@pytest.fixture
+async def ann(pool, layer):
+    member = await _member(pool)
+    yield member
+    await member.http.aclose()
+
+
+async def _start(member, **changes) -> httpx.Response:
+    return await member.http.post(
+        "/api/collections", json={**ASK, "request_id": str(uuid4()), **changes}
+    )
+
+
+async def test_only_its_owner_and_an_admin_reach_a_collection(pool, layer, ann):
+    colleague = await _member(pool, ann.org_id)
+    admin = await _member(pool, is_admin=True)
+    id = (await _start(ann)).json()["id"]
+
+    ways = [
+        ("GET", f"/{id}"),
+        ("GET", f"/{id}/rows"),
+        ("GET", f"/{id}/pages"),
+        ("GET", f"/{id}/export.csv"),
+        ("POST", f"/{id}/stop"),
+    ]
+    for method, path in ways:
+        assert (await colleague.http.request(method, f"/api/collections{path}")).status_code == 404
+    assert layer.datasets[id]["status"] == "running"
+    assert (await colleague.http.get("/api/collections")).json() == {"collections": []}
+    assert (await colleague.http.get(f"/collect/{id}")).status_code in (302, 303, 404)
+
+    [listed] = (await admin.http.get("/api/collections")).json()["collections"][:1]
+    assert listed["id"] == id and listed["by"]
+    for method, path in ways:
+        assert (await ann.http.request(method, f"/api/collections{path}")).status_code == 200
+    assert layer.datasets[id]["status"] == "cancelled"
+
+
+async def test_nobody_gets_in_without_signing_in(ann, layer):
+    ann.http.headers.pop("Authorization")
+    assert (await ann.http.get("/api/collections")).status_code == 401
+    assert (await _start(ann)).status_code == 401
+    assert layer.calls == 0
+
+
+async def test_the_same_request_twice_is_one_collection(ann, layer):
+    request = str(uuid4())
+    first, again = [await _start(ann, request_id=request) for _ in range(2)]
+
+    assert first.json() == again.json() and len(layer.datasets) == 1
+    assert len((await ann.http.get("/api/collections")).json()["collections"]) == 1
+
+
+async def test_a_person_has_a_few_open_at_once_and_others_are_not_held_up(pool, ann):
+    for _ in range(collect.OPEN_FOR_EACH):
+        assert (await _start(ann)).status_code == 202
+    refused = await _start(ann)
+    assert refused.status_code == 429 and "Let one finish" in refused.json()["detail"]
+    assert (await _start(await _member(pool, ann.org_id))).status_code == 202
+
+
+async def test_a_page_cannot_put_a_formula_in_the_spreadsheet(ann, layer):
+    layer.rows = [
+        {"Plan": ("=HYPERLINK(1)", "+1"), "=Price": ("$5", "@x")},
+        {"Plan": ("Pro", "Pro $9")},
+    ]
+    id = (await _start(ann)).json()["id"]
+    answer = await ann.http.get(f"/api/collections/{id}/export.csv")
+
+    head, one, two = csv.reader(io.StringIO(answer.text.removeprefix("\ufeff")))
+    assert head[:3] == ["Plan", "'=Price", "Page"]
+    assert (one[0], one[4], one[5]) == ("'=HYPERLINK(1)", "'+1", "'@x")
+    assert (two[0], two[1]) == ("Pro", "")
+
+
+@pytest.mark.parametrize(
+    "answer, status",
+    [
+        (httpx.Response(401, json={"error": "secret detail"}), 503),
+        (httpx.Response(500, json={"error": "secret detail"}), 503),
+        (httpx.Response(200, text="not json"), 503),
+    ],
+)
+async def test_trouble_behind_it_is_told_in_plain_words(ann, layer, answer, status):
+    layer.broken = answer
+    got = await _start(ann)
+    assert got.status_code == status and "secret" not in got.text
+    assert (
+        await ann.pool.fetchval("SELECT count(*) FROM collections WHERE user_id = $1", ann.user_id)
+        == 0
+    )
+
+
+async def test_the_last_answer_is_given_again_when_the_calls_are_used_up(ann, layer, monkeypatch):
+    id = (await _start(ann)).json()["id"]
+    monkeypatch.setattr(collect, "_LOOK_AGAIN", 0)
+    before = (await ann.http.get(f"/api/collections/{id}")).json()
+    layer.broken = httpx.Response(429, json={"error": "Too many"})
+    assert (await ann.http.get(f"/api/collections/{id}")).json() == before
+
+
+def test_pages_load_nothing_from_other_companies():
+    """It could read what is on the page. Clerk is there only where a server signs in with it."""
+    outside = re.compile(
+        r"""<script[^>]+src=["']https?:(?!//{{ clerk)|<link[^>]+href=["']https?:|@import url"""
+    )
+    pages = [p for p in Path("src/templates").rglob("*.html")]
+    assert pages and not [str(p) for p in pages if outside.search(p.read_text())]
+
+
+def test_every_icon_named_on_a_page_is_in_the_icon_file():
+    icons = Path("src/static/vendor/icons.js").read_text()
+    named = {
+        n
+        for p in Path("src/templates/web").rglob("*.html")
+        for n in re.findall(r'data-lucide="([a-z0-9-]+)"', p.read_text())
+    }
+    assert "arrow-left" in named and not [n for n in named if f'"{n}"' not in icons]

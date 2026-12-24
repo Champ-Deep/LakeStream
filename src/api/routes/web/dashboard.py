@@ -11,6 +11,7 @@ from src.api.routes.web._shared import (
     _require_login,
     get_templates,
 )
+from src.services import collect
 
 logger = structlog.get_logger()
 router = APIRouter(tags=["web"])
@@ -100,6 +101,7 @@ async def dashboard(request: Request):
             "templates": templates_list,
             "tracked_domains": tracked_domains,
             "domain_health": domain_health,
+            "collect_ready": collect.ready(),
         },
     )
 

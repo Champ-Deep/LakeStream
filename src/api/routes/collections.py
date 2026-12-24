@@ -123,7 +123,8 @@ async def export(request: Request, id: UUID) -> Response:
     out = io.StringIO()
     out.write("\ufeff")  # Excel reads the file as UTF-8 only with this
     sheet = csv.writer(out)
-    sheet.writerow([*names, "Page", "Read on", *(f"{n}: words on the page" for n in names)])
+    titles = [_plain(n) for n in names]
+    sheet.writerow([*titles, "Page", "Read on", *(f"{t}: words on the page" for t in titles)])
     for row in rows:
         cells = [row["cells"].get(n) or {} for n in names]
         sheet.writerow(

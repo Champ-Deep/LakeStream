@@ -80,7 +80,7 @@
         {% if result.metadata.content|length > 500 %}
           <details class="mt-2">
             <summary class="text-sm text-brand-red cursor-pointer hover:underline">Show full content</summary>
-            <p class="mt-2 text-sm text-slate-700 dark:text-gray-300 leading-relaxed whitespace-pre-line max-h-96 overflow-y-auto">{{ result.metadata.content[:5000] }}{% if result.metadata.content|length > 5000 %}<br><em class="text-slate-400 dark:text-gray-500">Content truncated — export for full text</em>{% endif %}</p>
+            <p class="mt-2 text-sm text-slate-700 dark:text-gray-300 leading-relaxed whitespace-pre-line max-h-96 overflow-y-auto">{{ result.metadata.content[:5000] }}{% if result.metadata.content|length > 5000 %}<br><em class="text-slate-400 dark:text-gray-500">Content truncated - export for full text</em>{% endif %}</p>
           </details>
         {% endif %}
       </div>

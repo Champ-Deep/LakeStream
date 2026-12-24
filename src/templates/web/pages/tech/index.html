@@ -5,16 +5,16 @@
 {% block content %}
 <div class="space-y-6">
 
-  <div class="flex items-start justify-between">
-    <div>
+  <div class="flex flex-wrap items-start justify-between gap-4">
+    <div class="min-w-[16rem] flex-1">
       <h1 class="text-2xl font-semibold text-charcoal dark:text-gray-100">Technology Lookup</h1>
       <p class="text-slate dark:text-gray-400 mt-1">
-        Paste domains (one per line) to detect their full technology stack —
+        Paste domains (one per line) to detect their full technology stack:
         CMS, frameworks, libraries, analytics, widgets, servers, languages,
         plus hosting, email hosting, CDN and SSL from DNS/TLS.
       </p>
     </div>
-    <div class="text-right text-sm text-slate dark:text-gray-400 shrink-0 ml-6">
+    <div class="text-sm text-slate dark:text-gray-400 sm:text-right">
       <div><span class="font-semibold text-charcoal dark:text-gray-100">{{ catalog_size }}</span> signatures loaded</div>
       {% if catalog_external %}
         <div class="text-xs mt-1">external catalog active</div>

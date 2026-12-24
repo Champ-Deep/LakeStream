@@ -3,7 +3,7 @@
 {% block title %}Bulk Upload - LakeStream{% endblock %}
 
 {% block content %}
-<div class="max-w-3xl mx-auto space-y-6">
+<div class="space-y-6">
 
   <!-- Back Link -->
   <a href="/jobs" class="text-sm text-accent hover:underline inline-block">&larr; Back to Jobs</a>
@@ -183,7 +183,7 @@ domain.org</pre>
       </summary>
       <div class="mt-2 bg-red-50/50 dark:bg-red-900/10 rounded-lg p-3">
         {% for entry in preview.invalid %}
-        <p class="text-xs text-red-600 dark:text-red-400 font-mono">{{ entry.raw }} — {{ entry.skip_reason }}</p>
+        <p class="text-xs text-red-600 dark:text-red-400 font-mono">{{ entry.raw }}: {{ entry.skip_reason }}</p>
         {% endfor %}
       </div>
     </details>

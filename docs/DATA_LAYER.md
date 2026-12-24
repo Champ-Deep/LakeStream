@@ -96,6 +96,24 @@ product, 2 running at once (`DATA_LAYER_DATASET_RUNS`), one page at a time for e
 pause of a second. When the service restarts, a dataset goes on where it was. Rows and pages
 are erased 30 days after a dataset ended.
 
+**The Collect screen.** LakeStream's own web app does all this without code: a task, a plan to
+check, and a table where each value opens the words it came from. The web app and the data layer
+are two services, so give the web app its own key and address in its `.env`, then restart it:
+
+```bash
+docker compose --env-file .env.datalayer -f docker-compose.datalayer.yml exec api \
+  python -m src.datalayer.keys create lakestream --scopes datasets:read datasets:write
+```
+
+| Name | Value |
+| --- | --- |
+| `DATA_LAYER_URL` | The data layer's address without `/api/v1`, for example `http://10.0.0.5:8090` |
+| `DATA_LAYER_KEY` | The key from above |
+
+Everybody in the web app shares this key. Each person sees their own collections, administrators
+see all, and one person has at most 5 open at once. With many people watching at the same time,
+raise `DATA_LAYER_RATE_LIMIT`: over it, screens show their last numbers a little longer.
+
 ## Paid lookups
 
 `POST /api/v1/lookups` buys one answer through [Treg](https://treg.to): a person, a

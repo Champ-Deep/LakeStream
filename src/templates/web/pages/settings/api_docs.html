@@ -96,13 +96,13 @@
               </div>
             </div>
             <div class="text-xs text-slate-500 space-y-1">
-              <p><code class="bg-slate-100 px-1 rounded">domain</code> <span class="text-red-500">required</span> — Website domain to scrape</p>
-              <p><code class="bg-slate-100 px-1 rounded">data_types</code> — Array of types to extract: blog_url, article, contact, tech_stack, resource, pricing</p>
-              <p><code class="bg-slate-100 px-1 rounded">max_pages</code> — Max pages to crawl (1-500, default: 100)</p>
-              <p><code class="bg-slate-100 px-1 rounded">template_id</code> — Template to use: auto, wordpress, hubspot, webflow, generic, directory</p>
-              <p><code class="bg-slate-100 px-1 rounded">tier</code> — Scraping tier: null (auto), "playwright", or "playwright_proxy"</p>
-              <p><code class="bg-slate-100 px-1 rounded">priority</code> — Job priority (1=low, 5=normal, 10=high)</p>
-              <p><code class="bg-slate-100 px-1 rounded">raw_only</code> — If true, save raw HTML only without extraction</p>
+              <p><code class="bg-slate-100 px-1 rounded">domain</code> <span class="text-red-500">required</span>: Website domain to scrape</p>
+              <p><code class="bg-slate-100 px-1 rounded">data_types</code>: Array of types to extract: blog_url, article, contact, tech_stack, resource, pricing</p>
+              <p><code class="bg-slate-100 px-1 rounded">max_pages</code>: Max pages to crawl (1-500, default: 100)</p>
+              <p><code class="bg-slate-100 px-1 rounded">template_id</code>: Template to use: auto, wordpress, hubspot, webflow, generic, directory</p>
+              <p><code class="bg-slate-100 px-1 rounded">tier</code>: Scraping tier: null (auto), "playwright", or "playwright_proxy"</p>
+              <p><code class="bg-slate-100 px-1 rounded">priority</code>: Job priority (1=low, 5=normal, 10=high)</p>
+              <p><code class="bg-slate-100 px-1 rounded">raw_only</code>: If true, save raw HTML only without extraction</p>
             </div>
             <div>
               <label class="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">Response (202)</label>
@@ -153,9 +153,9 @@
               </div>
             </div>
             <div class="text-xs text-slate-500 space-y-1">
-              <p><code class="bg-slate-100 px-1 rounded">status</code> — pending, running, completed, failed</p>
-              <p><code class="bg-slate-100 px-1 rounded">strategy_used</code> — The scraping tier that was used</p>
-              <p><code class="bg-slate-100 px-1 rounded">data_count</code> — Number of extracted data records</p>
+              <p><code class="bg-slate-100 px-1 rounded">status</code>: pending, running, completed, failed</p>
+              <p><code class="bg-slate-100 px-1 rounded">strategy_used</code>: The scraping tier that was used</p>
+              <p><code class="bg-slate-100 px-1 rounded">data_count</code>: Number of extracted data records</p>
             </div>
           </div>
         </div>
@@ -190,9 +190,9 @@
               </div>
             </div>
             <div class="text-xs text-slate-500 space-y-1">
-              <p><code class="bg-slate-100 px-1 rounded">url</code> <span class="text-red-500">required</span> — YouTube video URL (watch, youtu.be, or embed format)</p>
-              <p><code class="bg-slate-100 px-1 rounded">include_timestamps</code> — Include timestamped segments array (default: true)</p>
-              <p><code class="bg-slate-100 px-1 rounded">languages</code> — Preferred transcript languages in priority order (default: ["en"])</p>
+              <p><code class="bg-slate-100 px-1 rounded">url</code> <span class="text-red-500">required</span>: YouTube video URL (watch, youtu.be, or embed format)</p>
+              <p><code class="bg-slate-100 px-1 rounded">include_timestamps</code>: Include timestamped segments array (default: true)</p>
+              <p><code class="bg-slate-100 px-1 rounded">languages</code>: Preferred transcript languages in priority order (default: ["en"])</p>
             </div>
             <div>
               <label class="block text-xs font-bold text-slate-500 uppercase tracking-wide mb-2">Response (200)</label>
@@ -542,7 +542,7 @@
 }</pre>
             </div>
             <div class="text-xs text-slate-500 mt-2">
-              <p><code class="bg-slate-100 px-1 rounded">scrape_frequency</code> — daily, weekly, biweekly, monthly</p>
+              <p><code class="bg-slate-100 px-1 rounded">scrape_frequency</code>: daily, weekly, biweekly, monthly</p>
             </div>
           </div>
         </div>
@@ -598,8 +598,8 @@
             The following endpoints do not require authentication:
           </p>
           <div class="mt-2 space-y-1 text-sm">
-            <p><code class="bg-white px-2 py-0.5 rounded font-mono text-xs">GET /api/health</code> — System health check</p>
-            <p><code class="bg-white px-2 py-0.5 rounded font-mono text-xs">POST /api/scrape/youtube-transcript</code> — YouTube transcript extraction</p>
+            <p><code class="bg-white px-2 py-0.5 rounded font-mono text-xs">GET /api/health</code>: System health check</p>
+            <p><code class="bg-white px-2 py-0.5 rounded font-mono text-xs">POST /api/scrape/youtube-transcript</code>: YouTube transcript extraction</p>
           </div>
         </div>
       </div>

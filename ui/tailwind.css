@@ -28,3 +28,22 @@
     color: #9ca3af;
   }
 }
+
+/* Older pages name only their light colours. These are the dark ones for them. */
+.dark :is(.bg-white, .bg-white\/80):not([class*='dark:bg']) { background-color: #111827; }
+.dark :is(.bg-stone-50, .bg-stone-100, .bg-slate-50, .bg-slate-100):not([class*='dark:bg']) { background-color: #1f2937; }
+.dark :is(.bg-green-50, .bg-emerald-50):not([class*='dark:bg']) { background-color: #052e16; }
+.dark :is(.bg-red-50):not([class*='dark:bg']) { background-color: #450a0a; }
+.dark :is(.bg-blue-50):not([class*='dark:bg']) { background-color: #172554; }
+.dark :is(.bg-amber-50, .bg-yellow-50, .bg-orange-50):not([class*='dark:bg']) { background-color: #451a03; }
+.dark :is(.bg-purple-50, .bg-pink-50):not([class*='dark:bg']) { background-color: #3b0764; }
+.dark :is(.text-navy, .text-charcoal):not([class*='dark:text']) { color: #f3f4f6; }
+.dark :is(.border-stone-200, .border-stone-100, .border-slate-200, .border-slate-100):not([class*='dark:border']) { border-color: #374151; }
+.dark :is(.text-accent, .text-brand-red):not([class*='dark:text']) { color: #ff6b8a; }
+.dark :is(.text-green-600, .text-green-700, .text-green-800, .text-emerald-600):not([class*='dark:text']) { color: #86efac; }
+.dark :is(.text-red-600, .text-red-700, .text-red-800):not([class*='dark:text']) { color: #fca5a5; }
+.dark :is(.text-amber-600, .text-amber-700, .text-amber-800, .text-yellow-700, .text-orange-600, .text-orange-700):not([class*='dark:text']) { color: #fcd34d; }
+.dark :is(.text-blue-600, .text-blue-700, .text-blue-800):not([class*='dark:text']) { color: #93c5fd; }
+.dark :is(.text-purple-600, .text-purple-700, .text-pink-600, .text-pink-700):not([class*='dark:text']) { color: #d8b4fe; }
+.dark :is(.bg-green-100, .bg-emerald-100):not([class*='dark:bg']) { background-color: #14532d; }
+.dark :is(.text-slate, .text-stone-400, .text-stone-500, .text-stone-600, .text-slate-600, .text-slate-700):not([class*='dark:text']) { color: #9ca3af; }

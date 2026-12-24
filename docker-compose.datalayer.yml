@@ -24,6 +24,7 @@ services:
       # With the "model" part below: DATA_LAYER_MODEL_URL=http://model:8080/v1
       DATA_LAYER_MODEL_URL: ${DATA_LAYER_MODEL_URL:-}
       DATA_LAYER_MODEL: ${DATA_LAYER_MODEL:-local}
+      DATA_LAYER_RATE_LIMIT: ${DATA_LAYER_RATE_LIMIT:-120}
       # LakeStream's settings need it to start. Nothing here signs a login with it.
       JWT_SECRET: ${JWT_SECRET:?set it}
     ports:
