@@ -11,7 +11,7 @@ import httpx
 import structlog
 
 from src.config.settings import get_settings
-from src.datalayer import spend
+from src.datalayer import site_routes, spend
 from src.datalayer.cache import cached
 from src.datalayer.db import get_pool
 from src.datalayer.errors import ApiError
@@ -55,17 +55,24 @@ def normalise_url(url: str) -> str:
 
 
 async def _read_page(url: str) -> dict[str, Any]:
-    """Fetch a page the free ways, plain HTTP and then a browser. Never the paid proxy."""
+    """Fetch a page the free ways, cheapest first. Never the paid proxy."""
     from src.services.scraper import ScraperService
 
     nothing = {"title": None, "text": None, "status_code": None, "source": None}
+    host = urlsplit(url).netloc
+    known = await site_routes.start_for(host)
     try:
         async with _fetch_slots(), asyncio.timeout(FETCH_SECONDS):
-            got = await ScraperService().scrape(url, proxy_available=False)
+            got = await ScraperService().scrape(url, proxy_available=False, **known)
     except TimeoutError:
         return nothing | {"problem": "timeout"}
     status = got["status_code"] or None
-    seen = nothing | {"status_code": status, "source": _SOURCES.get(got["tier_used"])}
+    source = "hard" if got["engine"] else _SOURCES.get(got["tier_used"])
+    if known and (status is None or got["blocked"]):
+        await site_routes.forget(host)
+    elif status not in (None, 404, 410) and not got["blocked"]:
+        await site_routes.learn(host, got["engine"] or source)
+    seen = nothing | {"status_code": status, "source": source}
     if status is None:
         return seen | {"problem": "unreachable"}
     if status in (404, 410):

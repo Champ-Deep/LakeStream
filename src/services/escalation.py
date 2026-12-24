@@ -66,6 +66,7 @@ async def fetch_through_tier_chain(
     url: str,
     options: FetchOptions | None = None,
     proxy_available: bool | None = None,
+    start: ScrapingTier | None = None,
 ) -> FetchResult:
     """Fetch cheapest-tier-first without a database.
 
@@ -73,12 +74,14 @@ async def fetch_through_tier_chain(
     domain history is read or written, so it works in stateless callers: the
     single-URL API, the ChampSet adapter, and workers run without a DB pool.
     Returns the first result that is not blocked, or the last attempt.
+    ``start`` skips the tiers below it, for a site where they are known to fail.
     """
     options = options or FetchOptions()
     if proxy_available is None:
         proxy_available = bool(options.proxy_url) or proxy_configured()
     result: FetchResult | None = None
-    for tier in _build_tier_order(proxy_available):
+    order = _build_tier_order(proxy_available)
+    for tier in order[order.index(start) if start in order else 0:]:
         try:
             result = await create_fetcher(tier).fetch(url, options)
         except Exception as e:  # a tier that cannot start (no browser) must not end the chain

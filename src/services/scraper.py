@@ -25,10 +25,13 @@ class ScraperService:
         tier: ScrapingTier | None = None,
         only_main_content: bool = True,
         proxy_available: bool | None = None,
+        start: ScrapingTier | None = None,
+        engine: str | None = None,
     ) -> dict[str, Any]:
         """Scrape a page and return Markdown + Metadata.
 
         ``proxy_available=False`` keeps the paid proxy tier out of the chain.
+        ``start`` and ``engine`` skip the cheaper ways on a site where they are known to fail.
         """
         domain = re.sub(r"^https?://(www\.)?", "", url).split("/")[0]
 
@@ -40,14 +43,15 @@ class ScraperService:
             result = await create_fetcher(tier).fetch(url, FetchOptions())
         else:
             # No tier and no escalation service: cheapest tier first, then up.
-            result = await fetch_through_tier_chain(url, FetchOptions(), proxy_available)
+            result = await fetch_through_tier_chain(
+                url, FetchOptions(engine=engine), proxy_available, start)
 
         blocked = result.blocked or result.captcha_detected
         if not result.html:
             out: dict[str, Any] = {
                 "markdown": "", "metadata": {}, "success": False, "error": "No content found",
                 "tier_used": result.tier_used.value, "status_code": result.status_code,
-                "blocked": blocked,
+                "blocked": blocked, "engine": result.engine,
             }
             if result.facts:  # visual tier: a wall/failure is an explicit status, not silence
                 out.update(facts=result.facts, error=result.facts.get("reason"))
@@ -71,6 +75,7 @@ class ScraperService:
             "tier_used": result.tier_used.value,
             "status_code": result.status_code,
             "blocked": blocked,
+            "engine": result.engine,
         }
         if result.facts:  # visual tier: cited facts travel with the markdown
             out["facts"] = result.facts

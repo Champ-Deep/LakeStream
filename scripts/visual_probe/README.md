@@ -73,7 +73,8 @@ the env vars only the direct leg runs and the proxy column says
 ## Browser choice
 
 The brief says Camoufox. This probe uses **invisible_playwright**
-(`pip install invisible-playwright`), a patched Firefox with the same
+(`pip install invisible-playwright==0.62.0`, the last release that is not limited to
+noncommercial use), a patched Firefox with the same
 Playwright API, because it drops into the existing Playwright fetcher with a
 two-line change. Swapping back to Camoufox is the same two lines.
 

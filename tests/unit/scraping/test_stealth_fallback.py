@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -143,15 +144,52 @@ async def test_setting_off_tries_nothing(ladder):
 
 def test_engine_order_ignores_unknown_names():
     s = get_settings().model_copy(
-        update={"playwright_stealth_engines": "scrapling, nope ,invisible_firefox"}
+        update={"playwright_stealth_engines": "scrapling, nope ,camoucat"}
     )
-    assert sf.engine_order(s) == ["scrapling", "invisible_firefox"]
+    assert sf.engine_order(s) == ["scrapling", "camoucat"]
+
+
+def test_old_engine_names_still_work():
+    s = get_settings().model_copy(
+        update={"playwright_stealth_engines": "invisible_firefox,camoufox,scrapling"}
+    )
+    assert sf.engine_order(s) == ["camoucat", "scrapling"]
+
+
+async def test_the_engine_that_worked_before_goes_first(ladder):
+    calls, outcomes, settings = ladder
+    outcomes.update({"first": (200, REAL_PAGE), "second": (200, REAL_PAGE)})
+    r = await sf.rescue("https://acme.test", settings, first="second")
+    assert r.engine == "second" and calls == ["second"]
+
+
+def test_akamai_starts_with_chromium_and_others_with_the_default():
+    akamai = AKAMAI.replace("permission", "permission. https://errors.edgesuite.net/18.1")
+    assert sf.first_for(akamai) == "scrapling"
+    assert sf.first_for(CLOUDFLARE) is None and sf.first_for("") is None
+
+
+async def test_only_a_few_heavy_browsers_run_at_once(monkeypatch):
+    running = most = 0
+
+    async def engine(url, **kw):
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        await asyncio.sleep(0.02)
+        running -= 1
+        return sf.Rescue("camoucat", 200, REAL_PAGE)
+
+    monkeypatch.setattr(sf, "ENGINES", {"camoucat": engine})
+    got = await asyncio.gather(
+        *(sf.rescue(f"https://acme.test/{i}", get_settings()) for i in range(6)))
+    assert all(got) and most == get_settings().stealth_max_browsers
 
 
 def test_defaults():
     s = get_settings()
     assert s.playwright_stealth_fallback is True
-    assert sf.engine_order(s) == ["invisible_firefox", "scrapling"]
+    assert sf.engine_order(s) == ["camoucat", "scrapling"]
 
 
 # ---------------------------------------------------------------- wired into the real fetcher
@@ -224,13 +262,34 @@ async def test_refused_page_is_rescued_and_not_marked_blocked(monkeypatch):
     site = _Site(403, AKAMAI)
     try:
         result, calls = await _fetch(
-            monkeypatch, site.url, sf.Rescue("invisible_firefox", 200, REAL_PAGE, {"x": "1"})
+            monkeypatch, site.url, sf.Rescue("camoucat", 200, REAL_PAGE, {"x": "1"})
         )
     finally:
         site.close()
     assert calls == [site.url]
     assert result.status_code == 200 and not result.blocked and not result.captcha_detected
     assert "Plans and pricing" in result.html
+
+
+async def test_a_known_hard_site_skips_the_normal_browser(monkeypatch):
+    from src.models.scraping import FetchOptions
+    from src.scraping.fetcher import lake_playwright_fetcher as mod
+
+    asked = []
+
+    async def rescue(url, settings, **kw):
+        asked.append(kw["first"])
+        return sf.Rescue("scrapling", 200, REAL_PAGE)
+
+    async def resolves(url):
+        return None
+
+    monkeypatch.setattr(mod.stealth_fallback, "rescue", rescue)
+    monkeypatch.setattr(mod, "async_playwright", None)  # starting it would fail the test
+    monkeypatch.setattr("src.scraping.fetcher.base.ensure_safe_url", resolves)
+    r = await mod.LakePlaywrightFetcher().fetch(
+        "https://acme.test/", FetchOptions(engine="scrapling"))
+    assert asked == ["scrapling"] and r.engine == "scrapling" and not r.blocked
 
 
 @needs_chromium

@@ -250,7 +250,8 @@ class LakePlaywrightProxyFetcher(BaseFetcher):
 
         # Refused? Retry with stronger stealth browsers through the same proxy.
         if stealth_fallback.should_rescue(status_code, html, blocked, captcha):
-            rescued = await stealth_fallback.rescue(url, settings, proxy=proxy_config)
+            rescued = await stealth_fallback.rescue(
+                url, settings, proxy=proxy_config, first=stealth_fallback.first_for(html))
             if rescued is not None:
                 html, status_code, resp_headers = rescued.html, rescued.status_code, rescued.headers
                 blocked, captcha = False, False

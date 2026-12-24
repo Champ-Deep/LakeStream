@@ -28,8 +28,9 @@ paths:
       tags: [Web]
       summary: Read one web page
       description: >-
-        One address in, readable text out. Plain HTTP is tried first and a browser
-        only when that fails. A page that cannot be read is a 200 with a problem and
+        One address in, readable text out. Plain HTTP is tried first, then a browser,
+        then a browser made for sites that turn robots away (source hard). What a site
+        needed is remembered, so its next page starts there. A page that cannot be read is a 200 with a problem and
         no text. Changes nothing, so it needs no Idempotency-Key.
       x-scope: pages:read
       requestBody:
@@ -558,8 +559,8 @@ components:
         status_code: { type: [integer, "null"], description: The site's own answer. Null when it gave none. }
         source:
           type: [string, "null"]
-          enum: [direct, browser, null]
-          description: How the page was read.
+          enum: [direct, browser, hard, null]
+          description: How the page was read, from cheapest to most expensive.
         fetched_at: { $ref: "#/components/schemas/Timestamp" }
         from_cache: { type: boolean }
         cost_usd: { type: number, minimum: 0 }

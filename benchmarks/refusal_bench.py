@@ -2,7 +2,7 @@
 
 Runs the real fetcher (normal browser + automatic stealth retry) on each URL in
 refusal_urls.txt and prints whether the page was fetched, the status, the time,
-and which browser got it (normal browser, invisible_firefox or scrapling).
+and which browser got it (normal browser, camoucat or scrapling).
 Redis sessions are stubbed out, so no services are needed. Only numbers and
 page titles are printed; nothing scraped is stored.
 

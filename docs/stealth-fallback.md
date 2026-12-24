@@ -1,5 +1,25 @@
 # Stealth retry for refused pages
 
+## Engines since December 2026
+
+| Engine | Package | Licence | Order |
+|---|---|---|---|
+| `camoucat` | camoucat (Camoufox until December 2026) | MIT, browser MPL-2.0 | first |
+| `scrapling` | Scrapling with patchright Chromium | BSD-3, Apache-2.0 | second, first on Akamai |
+
+`invisible_firefox` is gone: invisible-playwright releases after 0.62.0 are
+licensed for noncommercial use only, and the open pin `>=0.40.0` installed one.
+The old name in `PLAYWRIGHT_STEALTH_ENGINES` now means `camoucat`.
+
+- `python -m camoucat fetch` installs its browser; the Docker images run it.
+  `CAMOUCAT_BROWSER_PATH` points at another copy.
+- Its telemetry is switched off in the code.
+- Each engine takes close to 1 GB, so `STEALTH_MAX_BROWSERS` (2) run at once.
+- In the data layer, a site that needed an engine on two pages in a row starts
+  there for a week (`src/datalayer/site_routes.py`).
+
+The rest of this page is the October 2026 work, measured with the old engine.
+
 Branch `feature/sprint-track-b`, 22 Oct 2026. Code: `src/scraping/fetcher/stealth_fallback.py`.
 
 ## Problem

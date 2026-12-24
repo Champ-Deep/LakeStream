@@ -1,4 +1,5 @@
 import time
+from typing import Any
 from urllib.parse import urlparse
 
 import structlog
@@ -58,6 +59,9 @@ class LakePlaywrightFetcher(BaseFetcher):
         # PDF shortcut — download binary via httpx (no browser needed)
         if url.lower().endswith(".pdf"):
             return await self._fetch_pdf(url, start)
+
+        if options.engine:
+            return await self._fetch_hard(url, options, settings, start)
 
         try:
             # Get Redis client (lazy initialization)
@@ -157,15 +161,18 @@ class LakePlaywrightFetcher(BaseFetcher):
             screenshot_bytes = None
             resp_headers = {}
 
+        engine: str | None = None
         # Refused? Give the page a second chance with stronger stealth browsers.
         if stealth_fallback.should_rescue(status_code, html, blocked, captcha):
             rescued = await stealth_fallback.rescue(
                 url, settings, screenshot=bool(options.capture_screenshot),
+                first=stealth_fallback.first_for(html),
             )
             if rescued is not None:
                 html, status_code, resp_headers = rescued.html, rescued.status_code, rescued.headers
                 screenshot_bytes = rescued.screenshot_bytes or screenshot_bytes
                 blocked, captcha = False, False
+                engine = rescued.engine
         elif blocked or captcha:
             # Error status or a captcha widget, but the body is the real page (e.g. a
             # 403 carrying the full content): keep it instead of escalating it away.
@@ -184,6 +191,26 @@ class LakePlaywrightFetcher(BaseFetcher):
             blocked=blocked,
             captcha_detected=captcha,
             screenshot_bytes=screenshot_bytes,
+            engine=engine,
+        )
+
+    async def _fetch_hard(
+        self, url: str, options: FetchOptions, settings: Any, start: float,
+    ) -> FetchResult:
+        """Skip the normal browser on a site that is known to refuse it."""
+        got = await stealth_fallback.rescue(
+            url, settings, screenshot=bool(options.capture_screenshot), first=options.engine)
+        return FetchResult(
+            url=url,
+            status_code=got.status_code if got else 0,
+            html=got.html if got else "",
+            headers=got.headers if got else {},
+            tier_used=ScrapingTier.PLAYWRIGHT,
+            cost_usd=TIER_COSTS["playwright"],
+            duration_ms=int((time.time() - start) * 1000),
+            blocked=got is None,
+            screenshot_bytes=got.screenshot_bytes if got else None,
+            engine=got.engine if got else options.engine,
         )
 
     async def _fetch_pdf(self, url: str, start: float) -> FetchResult:
