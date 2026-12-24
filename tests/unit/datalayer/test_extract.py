@@ -156,6 +156,16 @@ async def test_the_model_picks_keys_and_the_next_page_needs_no_question(brain):
     assert len(brain.asked) == 1
 
 
+async def test_a_link_column_gets_the_address_of_the_words_it_stands_on(brain):
+    keys = LIST.groups[0].keys
+    asked = Job("t", [{"name": "Name", "description": ""},
+                      {"name": "More", "description": "Address of its page"}], False)
+    brain.answers = [{"part": 0, "columns": {"Name": keys.index("h3 > a"),
+                                             "More": keys.index("h3 > a")}}]
+    rows, _ = await rows_of(asked, "s", LIST, "")
+    assert values(rows)[2] == {"Name": NAMES[2], "More": "https://shop.example/p/3"}
+
+
 async def test_an_address_is_not_a_name(brain):
     keys = LIST.groups[0].keys
     brain.answers = [{"part": 0, "columns": {"Name": keys.index("h3 > a @href")}}, {"rows": []}]

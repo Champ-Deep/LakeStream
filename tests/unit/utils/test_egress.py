@@ -275,6 +275,7 @@ OWN_ADDRESS = {
     "src/services/lakecurrent.py": 1,  # our search service
     "src/scraping/fetcher/lake_go_http_fetcher.py": 1,  # our Go sidecar
     "src/datalayer/treg.py": 1,  # Treg, at the address in our settings
+    "src/datalayer/model.py": 1,  # the language model, at the address in our settings
     "src/services/job_boards.py": 1,  # the job boards' public APIs
     # Webhooks a user sets up, which may be internal on purpose:
     "src/services/webhook_export.py": 1,
@@ -295,7 +296,7 @@ def test_every_outbound_client_goes_through_the_guard():
                 continue
             name = ast.unparse(node.func)
             opens = name in ("httpx.AsyncClient", "httpx.Client", "httpx.get", "httpx.post",
-                             "httpx.request", "httpx.stream", "InvisiblePlaywright",
+                             "httpx.request", "httpx.stream", "AsyncCamoucat",
                              "socket.create_connection", "asyncio.open_connection",
                              "urllib.request.urlopen", "requests.get", "requests.post",
                              ) or name.endswith((".launch", ".launch_persistent_context"))
