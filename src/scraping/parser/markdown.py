@@ -5,12 +5,16 @@ LLMExtractor so markdown output, LLM input, and persisted page content all
 come from one implementation.
 """
 
+import asyncio
 import hashlib
 import re
+import sys
 
 import structlog
 from markdownify import markdownify as md
 from selectolax.parser import HTMLParser
+
+from src.utils.aside import python_aside
 
 log = structlog.get_logger()
 
@@ -32,6 +36,9 @@ DEFAULT_NOISE_SELECTORS = (
     "nav, footer, header, aside, .sidebar, .ads, .cookie-banner, .popup, "
     "script, style, noscript, iframe"
 )
+
+LARGE_CHARS = 100_000
+CONVERT_SECONDS = 10.0
 
 _MARKDOWN_STRIP_TAGS = ["script", "style", "nav", "footer", "header", "aside"]
 
@@ -128,6 +135,25 @@ def html_to_markdown(
             return _truncate(html, max_chars, marker=False)
 
 
+async def markdown_of(html: str) -> str:
+    """The Markdown of already isolated content, while the service keeps answering.
+
+    The conversion takes seconds for a large page, so that is done in a process of its own.
+    When it takes too long there, the page is given as plain text.
+    """
+    if len(html) <= LARGE_CHARS:
+        return await asyncio.to_thread(html_to_markdown, html, find_main=False)
+    code, markdown = await python_aside(
+        "-m", "src.scraping.parser.markdown", text=html, seconds=CONVERT_SECONDS)
+    if code == 0:
+        return markdown
+    log.warning("page_given_as_plain_text", chars=len(html), code=code)
+    tree = HTMLParser(html)
+    for unseen in tree.css("script, style, noscript"):
+        unseen.decompose()
+    return tree.text(separator="\n", strip=True)
+
+
 def content_hash(markdown: str) -> str:
     """Stable SHA-256 over normalized markdown for cache/change detection.
 
@@ -141,3 +167,9 @@ def _truncate(text: str, max_chars: int | None, marker: bool) -> str:
     if max_chars is None or len(text) <= max_chars:
         return text
     return text[:max_chars] + ("\n\n[... truncated]" if marker else "")
+
+
+if __name__ == "__main__":  # started by markdown_of
+    page = sys.stdin.buffer.read().decode("utf-8")
+    structlog.configure(logger_factory=structlog.PrintLoggerFactory(sys.stderr))
+    sys.stdout.buffer.write(html_to_markdown(page, find_main=False).encode("utf-8", "replace"))
