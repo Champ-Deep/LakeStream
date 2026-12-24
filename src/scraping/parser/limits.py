@@ -8,11 +8,11 @@ itself tries the page first, in a process of its own that can be stopped.
 
 from __future__ import annotations
 
-import asyncio
 import re
-import sys
 
 import structlog
+
+from src.utils.aside import python_aside
 
 log = structlog.get_logger()
 
@@ -73,20 +73,9 @@ async def bounded(html: str) -> str:
 
 
 async def _is_quick(html: str) -> bool:
-    process = await asyncio.create_subprocess_exec(
-        sys.executable, "-I", "-c", _TRY, str(MAX_DEPTH), str(PARSE_SECONDS), str(TRY_BYTES),
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL,
-        stderr=asyncio.subprocess.DEVNULL,
-    )
-    try:
-        async with asyncio.timeout(TRY_SECONDS):
-            await process.communicate(html.encode("utf-8", "replace"))
-    except TimeoutError:
-        return False
-    finally:
-        if process.returncode is None:
-            process.kill()
-            await process.wait()
-    if process.returncode not in (0, TOO_MUCH):
-        log.error("page_try_failed", code=process.returncode)
-    return process.returncode == 0
+    code, _ = await python_aside(
+        "-I", "-c", _TRY, str(MAX_DEPTH), str(PARSE_SECONDS), str(TRY_BYTES),
+        text=html, seconds=TRY_SECONDS)
+    if code not in (0, TOO_MUCH, None):
+        log.error("page_try_failed", code=code)
+    return code == 0

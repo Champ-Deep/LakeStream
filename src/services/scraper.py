@@ -6,7 +6,7 @@ from selectolax.parser import HTMLParser
 
 from src.models.scraping import FetchOptions, ScrapingTier
 from src.scraping.fetcher.factory import create_fetcher
-from src.scraping.parser.markdown import html_to_markdown
+from src.scraping.parser.markdown import markdown_of
 from src.services.escalation import EscalationService, fetch_through_tier_chain
 
 log = structlog.get_logger()
@@ -68,7 +68,7 @@ class ScraperService:
             content_node = self._find_main_content(parser)
 
         # 5. Convert to Markdown
-        markdown = self._html_to_markdown(content_node.html) if content_node else ""
+        markdown = await markdown_of(content_node.html) if content_node else ""
 
         out = {
             "markdown": markdown,
@@ -112,10 +112,6 @@ class ScraperService:
             for noise in body.css("nav, footer, header, aside, .sidebar, .ads, script, style"):
                 noise.decompose()
         return body
-
-    def _html_to_markdown(self, html: str) -> str:
-        """Convert HTML to clean Markdown (main content already isolated)."""
-        return html_to_markdown(html, find_main=False)
 
     def _extract_metadata(self, parser: HTMLParser, url: str) -> dict[str, Any]:
         """Extract OG, Schema, and meta tags."""
