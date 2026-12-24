@@ -81,6 +81,9 @@ def looks_refused(status: int, html: str) -> bool:
     return status in REFUSED_STATUS or detect_captcha(html)
 
 
+NO_ENGINE = "none"  # FetchOptions.engine for a site where no engine helps
+
+
 def should_rescue(status: int, html: str, blocked: bool, captcha: bool) -> bool:
     """Whether a normal fetch result is a refusal worth a stealth retry.
 

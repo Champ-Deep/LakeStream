@@ -54,6 +54,14 @@ def normalise_url(url: str) -> str:
                        parts.query, ""))
 
 
+async def _learn_refusal(host: str, known: dict[str, Any]) -> None:
+    """The way that used to work does not any more, or no way does."""
+    if known.get("start"):
+        await site_routes.forget(host)
+    else:
+        await site_routes.learn(host, site_routes.CLOSED)
+
+
 async def _read_page(url: str, seconds: float) -> dict[str, Any]:
     """Fetch a page the free ways, cheapest first. Never the paid proxy."""
     from src.services.scraper import ScraperService
@@ -66,12 +74,13 @@ async def _read_page(url: str, seconds: float) -> dict[str, Any]:
             got = await ScraperService().scrape(
                 url, proxy_available=False, keep_html=True, **known)
     except TimeoutError:
+        await _learn_refusal(host, known)
         return nothing | {"problem": "timeout"}
     status = got["status_code"] or None
     source = "hard" if got["engine"] else _SOURCES.get(got["tier_used"])
-    if known and (status is None or got["blocked"]):
-        await site_routes.forget(host)
-    elif status not in (None, 404, 410) and not got["blocked"]:
+    if got["blocked"] or known and status is None:
+        await _learn_refusal(host, known)
+    elif status not in (None, 404, 410):
         await site_routes.learn(host, got["engine"] or source)
     seen = nothing | {"status_code": status, "source": source}
     if status is None:

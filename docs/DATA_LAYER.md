@@ -17,6 +17,7 @@ stay on the same address.
    | `DATA_LAYER_SEARCH_URL` | The address of a LakeCurrent or SearXNG server. SearXNG needs its `json` format switched on. |
    | `DATA_LAYER_TREG_KEY` | A Treg token. Leave it empty and paid lookups answer 503. |
    | `DATA_LAYER_HARBINGER_WEBHOOK_SECRETS` | Only for events from Harbinger, see [Bounces from Harbinger](#bounces-from-harbinger) |
+   | `DATA_LAYER_MODEL_URL` | Only for [datasets](#datasets): the language model on our own server |
    | `ADAPTER_API_TOKEN` | Only for the older `/fetch` and `/rows` |
 
 2. Start it. The tables are created on the first start.
@@ -43,6 +44,52 @@ curl -s localhost:8090/api/v1/pages/fetch -H "Authorization: Bearer $KEY" \
 
 A page that cannot be read is a normal answer: `text` is null and `problem` says
 why. Use your own fetcher then, and also when the service gives an error.
+
+## Datasets
+
+A task in, a table out. Every value comes with the words around it, the page it stands on
+and when that page was read.
+
+```bash
+A="Authorization: Bearer $KEY"; J="content-type: application/json"
+# 1. Optional: columns and searches from one sentence, to check and change.
+curl -s localhost:8090/api/v1/dataset-plans -H "$A" -H "$J" \
+  -d '{"task":"plans and prices of CRM software for small companies"}'
+# 2. Start it. Give urls, searches or both. The key needs datasets:read and datasets:write.
+curl -s localhost:8090/api/v1/datasets -H "$A" -H "$J" -H "Idempotency-Key: $(uuidgen)" -d '{
+  "task": "Every book with its price", "urls": ["https://books.toscrape.com/"],
+  "columns": [{"name": "Title"}, {"name": "Price"}], "max_pages": 4}'
+# 3. Watch it, then read the rows, and the pages with the reason for each gap.
+curl -s localhost:8090/api/v1/datasets/$ID -H "$A"
+curl -s localhost:8090/api/v1/datasets/$ID/rows -H "$A"
+curl -s localhost:8090/api/v1/datasets/$ID/pages -H "$A"
+```
+
+How a page becomes rows, cheapest first (`src/datalayer/mapping.py`):
+
+1. A table, a list or the page's own data has the same names as the columns.
+2. The part that worked on the last page of the same site.
+3. The model picks the part and which key is which column. It sees keys and three samples,
+   and answers with numbers, so it cannot write a value.
+4. The model reads the text. A value whose words are not on the page is dropped. When a page
+   has several rows, a value also has to stand near the row's first one.
+
+The first column names what a row is about, and a row without it is left out. Every value is
+as written on the page, so "in stock (22 available)" is not turned into 22.
+
+The checks show that a value stands on the page. They do not show that it is the right one: a
+model can still pick the wrong column. Look at the proof of a few rows before you use a new
+dataset.
+
+**The model.** Any OpenAI-style server of our own. `docker compose ... --profile model up -d`
+starts llama.cpp with `./models/model.gguf`; set `DATA_LAYER_MODEL_URL=http://model:8080/v1`.
+Never put an address there that bills for each call: these calls are not under the spend caps.
+Without a model, step 1 still works and other pages say `needs_model`.
+
+**Limits.** 200 pages and 2,000 rows for each dataset, 2 hours, 20 open datasets for each
+product, 2 running at once (`DATA_LAYER_DATASET_RUNS`), one page at a time for each site with a
+pause of a second. When the service restarts, a dataset goes on where it was. Rows and pages
+are erased 30 days after a dataset ended.
 
 ## Paid lookups
 
@@ -123,7 +170,8 @@ limit of 120 a minute. Over it Harbinger is told when to try again, and does.
 - The paid proxy tier is never used here, so a page costs nothing. Only lookups cost money.
 - A page is read the cheapest way that works: `direct`, then `browser`, then `hard`. After two
   pages in a row of a site needed a browser or a stealth engine, the next one starts there.
-  After a week the cheap ways are tried again.
+  After a week the cheap ways are tried again. A site that refused every way twice in a row is
+  spared the stealth engines for 6 hours.
 - A page with text and a search with results are kept for 24 hours. Failures are
   never kept. `"fresh": true` reads again.
 - 120 requests a minute for each key (`DATA_LAYER_RATE_LIMIT`), and 5 pages read

@@ -18,6 +18,24 @@ The old name in `PLAYWRIGHT_STEALTH_ENGINES` now means `camoucat`.
 - In the data layer, a site that needed an engine on two pages in a row starts
   there for a week (`src/datalayer/site_routes.py`).
 
+- A site that refused every way twice in a row is left alone by the engines for 6
+  hours. They need 40 to 170 seconds to give up.
+
+Measured on 24 December 2026 with `benchmarks/refusal_bench.py`, from a data
+centre and through a gateway that opens the TLS connection itself, so a site
+does not see the browser's own handshake:
+
+| Way | Opened, of 15 protected sites |
+|---|---|
+| Normal browser alone | 5 |
+| Plain request alone (curl_cffi) | 8 |
+| Normal browser, then the engines | 9 |
+
+G2 opened once and refused on a second visit 10 minutes later. Crunchbase,
+Glassdoor, Indeed, Capterra, Similarweb and Trustpilot stayed closed. One of the
+9 is Adobe, whose address in the list now answers 404. A home or office
+connection should do better; that is not measured yet.
+
 The rest of this page is the October 2026 work, measured with the old engine.
 
 Branch `feature/sprint-track-b`, 22 Oct 2026. Code: `src/scraping/fetcher/stealth_fallback.py`.
