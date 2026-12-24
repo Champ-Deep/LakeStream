@@ -1,0 +1,121 @@
+{% extends "base.html" %}
+{% block title %}{{ name }} - LakeStream{% endblock %}
+{% block content %}
+<script src="/static/js/collect.js?v=1"></script>
+<div x-data="collectOne({{ id | tojson | forceescape }})" @keydown.escape.window="close()">
+  <a href="/collect" class="-ml-2 inline-flex min-h-[2.75rem] items-center gap-1.5 px-2 text-sm text-slate-500 hover:text-navy dark:text-gray-400 dark:hover:text-white"><i data-lucide="arrow-left" class="h-4 w-4"></i> Collections</a>
+
+  <div class="mt-1 flex flex-wrap items-start justify-between gap-4">
+    <div class="min-w-0 max-w-[90ch]">
+      <h1 class="break-words text-2xl font-bold tracking-tight sm:text-3xl">{{ name }}</h1>
+      <p class="mt-2 break-words text-slate-500 dark:text-gray-400" x-text="data?.task"></p>
+    </div>
+    <div class="flex flex-wrap gap-2" x-show="data" x-cloak>
+      <button type="button" class="btn-secondary" x-show="going()" :disabled="stopping" @click="stop()" x-text="stopping ? 'Stopping' : 'Stop'"></button>
+      <a class="btn-secondary" x-show="!going() && data?.status !== 'expired'" :href="`/collect?again=${id}`"><i data-lucide="copy" class="h-4 w-4"></i> Use this plan again</a>
+      <a class="btn-primary" x-show="rows.length" :href="`/api/collections/${id}/export.csv`" download><i data-lucide="download" class="h-4 w-4"></i> Download CSV</a>
+    </div>
+  </div>
+
+  <p x-show="error" x-cloak x-text="error" role="alert" class="notice-error mt-6"></p>
+
+  <div x-show="data" x-cloak class="mt-6 rounded-xl border border-slate-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-900 sm:p-5">
+    <div class="flex flex-wrap items-center gap-x-8 gap-y-3" role="status">
+      <span class="collect-status" :data-status="data?.status" x-text="statusWord(data?.status)"></span>
+      <span class="text-sm"><strong class="text-base tabular-nums" x-text="(data?.rows ?? 0).toLocaleString('en')"></strong> <span x-text="data?.rows === 1 ? 'row' : 'rows'"></span></span>
+      <span class="text-sm"><strong class="text-base tabular-nums" x-text="data?.pages_read"></strong> of <span class="tabular-nums" x-text="data?.pages"></span> pages read</span>
+      <button type="button" x-show="data?.pages_failed" @click="show('pages')" class="text-sm underline decoration-slate-300 underline-offset-4 hover:decoration-current"><span x-text="count(data?.pages_failed, 'page')"></span> could not be used</button>
+      <span class="text-sm text-slate-500 dark:text-gray-400" x-show="going() && lastPage" x-text="`Last read: ${host(lastPage)}`"></span>
+    </div>
+    <div class="mt-4 h-1.5 overflow-hidden rounded-full bg-slate-200 dark:bg-gray-700" x-show="going()" aria-hidden="true"><div class="collect-bar h-full rounded-full bg-brand-red transition-[width] duration-700" :style="`width:${progress()}%`"></div></div>
+    <p class="mt-3 max-w-[90ch] text-sm text-slate-600 dark:text-gray-300" x-show="note()" x-text="note()"></p>
+  </div>
+
+  <div x-show="data" x-cloak class="mt-6 flex flex-wrap items-center gap-3">
+    <div role="tablist" aria-label="What to show" class="flex rounded-lg bg-slate-200/70 p-1 dark:bg-gray-800">
+      <button type="button" role="tab" :aria-selected="tab === 'rows'" @click="show('rows')" class="collect-tab">Rows</button>
+      <button type="button" role="tab" :aria-selected="tab === 'pages'" @click="show('pages')" class="collect-tab">Pages</button>
+    </div>
+    <label x-show="tab === 'rows' && rows.length" class="relative min-w-[12rem] flex-1 sm:max-w-xs"><span class="sr-only">Find in these rows</span>
+      <i data-lucide="search" class="pointer-events-none absolute left-3 top-3.5 h-4 w-4 text-slate-400"></i>
+      <input type="search" x-model="find" placeholder="Find in these rows" class="field !pl-9"></label>
+    <p class="text-sm text-slate-500 dark:text-gray-400" x-show="tab === 'rows' && rows.length">Select a value to see where it came from.</p>
+  </div>
+
+  <section x-show="data && tab === 'rows'" x-cloak class="mt-4" aria-label="Rows">
+    <div x-show="!rows.length" class="rounded-xl border border-dashed border-slate-300 px-6 py-14 text-center text-slate-500 dark:border-gray-700 dark:text-gray-400">
+      <template x-if="going()"><p><span class="collect-dots mb-3" aria-hidden="true"><span></span><span></span><span></span></span><br>Reading pages. Rows show up here as they are found.</p></template>
+      <template x-if="!going()"><p>No rows were found. Look under Pages for the reason of each page.</p></template>
+    </div>
+
+    <div x-show="rows.length" class="hidden overflow-auto rounded-xl border border-slate-200 bg-white dark:border-gray-700 dark:bg-gray-900 md:block" style="max-height: 72vh" tabindex="0" role="region" aria-label="Table of rows">
+      <table class="w-full border-collapse text-sm">
+        <thead class="sticky top-0 z-10 bg-slate-100 dark:bg-gray-800"><tr>
+          <template x-for="column in names()" :key="column">
+            <th scope="col" class="whitespace-nowrap p-0 text-left font-semibold" :aria-sort="sort.name !== column ? 'none' : sort.down ? 'descending' : 'ascending'">
+              <button type="button" class="flex w-full items-center gap-1.5 px-4 py-3" @click="sortBy(column)"><span x-text="column"></span><span class="w-3 text-slate-400" x-text="sort.name !== column ? '' : sort.down ? '↓' : '↑'"></span></button></th>
+          </template>
+          <th scope="col" class="px-4 py-3 text-left font-semibold">Page</th>
+        </tr></thead>
+        <tbody>
+          <template x-for="row in shown()" :key="row.id">
+            <tr class="collect-row border-t border-slate-200 align-top dark:border-gray-800">
+              <template x-for="column in names()" :key="column">
+                <td class="min-w-[8rem] max-w-[26rem] p-0"><button type="button" x-show="row.cells[column]" @click="open(row, column, $el)"
+                  class="block w-full px-4 py-3 text-left hover:bg-slate-100 dark:hover:bg-gray-800"><span class="line-clamp-3 break-words" x-text="row.cells[column]?.value"></span></button>
+                  <span x-show="!row.cells[column]" class="block px-4 py-3 text-slate-400" title="Not on the page">&middot;<span class="sr-only">Not on the page</span></span></td>
+              </template>
+              <td class="px-4 py-3"><a :href="row.source_url" target="_blank" rel="noopener noreferrer nofollow" class="whitespace-nowrap text-slate-500 underline decoration-slate-300 underline-offset-4 hover:decoration-current dark:text-gray-400" x-text="host(row.source_url)"></a></td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+    </div>
+
+    <ul x-show="rows.length" class="space-y-3 md:hidden" aria-label="Rows">
+      <template x-for="row in shown()" :key="row.id">
+        <li class="collect-row rounded-xl border border-slate-200 bg-white p-2 dark:border-gray-700 dark:bg-gray-900">
+          <template x-for="(column, i) in names()" :key="column">
+            <button type="button" x-show="row.cells[column]" @click="open(row, column, $el)" class="block w-full rounded-lg px-3 py-2 text-left">
+              <span class="block text-xs text-slate-500 dark:text-gray-400" x-text="column"></span>
+              <span class="block break-words text-sm" :class="i === 0 && 'font-semibold'" x-text="row.cells[column]?.value"></span></button>
+          </template>
+        </li>
+      </template>
+    </ul>
+    <div class="mt-4 flex flex-wrap items-center gap-4" x-show="rows.length">
+      <p class="text-sm text-slate-500 dark:text-gray-400" x-text="find.trim() ? `${count(matching().length, 'row')} found` : `Showing ${shown().length.toLocaleString('en')} of ${(data?.rows ?? 0).toLocaleString('en')}`"></p>
+      <button type="button" class="btn-secondary" x-show="shown().length < matching().length" @click="room += 100">Show 100 more</button>
+    </div>
+  </section>
+
+  <section x-show="data && tab === 'pages'" x-cloak class="mt-4" aria-label="Pages">
+    <ul class="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white dark:divide-gray-800 dark:border-gray-700 dark:bg-gray-900">
+      <template x-for="page in pages" :key="page.url">
+        <li class="grid gap-x-6 gap-y-1 px-4 py-3 text-sm md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] md:items-center">
+          <a :href="page.url" target="_blank" rel="noopener noreferrer nofollow" class="truncate underline decoration-slate-300 underline-offset-4 hover:decoration-current" x-text="page.url.replace(/^https?:\/\/(www\.)?/, '')"></a>
+          <span :class="page.status === 'failed' ? 'text-red-700 dark:text-red-300' : 'text-slate-500 dark:text-gray-400'" x-text="pageWord(page)"></span>
+        </li>
+      </template>
+    </ul>
+    <p x-show="!pages.length" class="text-slate-500 dark:text-gray-400">No pages yet.</p>
+  </section>
+
+  <div x-show="cell" x-cloak class="fixed inset-0 z-40" x-transition.opacity.duration.150ms>
+    <div class="absolute inset-0 bg-black/40" @click="close()"></div>
+    <div role="dialog" aria-modal="true" aria-labelledby="proof-title" x-ref="proof" tabindex="-1" @keydown.tab="keepInside($event)"
+      class="absolute inset-x-0 bottom-0 max-h-[85dvh] overflow-y-auto rounded-t-2xl bg-white p-6 outline-none dark:bg-gray-900 sm:inset-y-0 sm:left-auto sm:right-0 sm:max-h-none sm:w-[28rem] sm:rounded-none">
+      <div class="flex items-start justify-between gap-4">
+        <div class="min-w-0"><p class="text-sm text-slate-500 dark:text-gray-400" x-text="cell?.column"></p>
+          <h2 id="proof-title" class="mt-1 break-words text-xl font-bold" x-text="cell?.value"></h2></div>
+        <button type="button" class="icon-button -mr-2 -mt-2 shrink-0" aria-label="Close" @click="close()"><i data-lucide="x" class="h-5 w-5"></i></button>
+      </div>
+      <p class="mt-6 text-sm font-semibold">The words on the page</p>
+      <blockquote class="mt-2 break-words rounded-lg bg-slate-100 p-4 text-sm leading-relaxed dark:bg-gray-800" x-html="proof()"></blockquote>
+      <p class="mt-6 text-sm font-semibold">The page</p>
+      <a :href="cell?.row.source_url" target="_blank" rel="noopener noreferrer nofollow" class="mt-1 block break-all text-sm underline decoration-slate-300 underline-offset-4 hover:decoration-current" x-text="cell?.row.source_url"></a>
+      <p class="mt-2 text-sm text-slate-500 dark:text-gray-400" x-text="cell ? `Read on ${when(cell.row.fetched_at)}` : ''"></p>
+    </div>
+  </div>
+</div>
+{% endblock %}

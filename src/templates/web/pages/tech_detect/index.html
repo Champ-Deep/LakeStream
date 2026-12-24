@@ -29,8 +29,7 @@
                placeholder="example.com or https://example.com/pricing"
                class="input input-lg flex-1">
         <button @click="runSingle()" :disabled="busy || !singleUrl.trim()"
-                class="brand-gradient text-white px-6 py-3.5 rounded-full font-bold shadow-lg
-                       btn-hover-effect transition-all disabled:opacity-50 flex items-center gap-2 flex-shrink-0">
+                class="brand-gradient text-white px-6 py-3.5 rounded-lg font-medium transition-all disabled:opacity-50 flex items-center gap-2 flex-shrink-0">
           <template x-if="!busy">
             <span class="flex items-center gap-2">
               <i data-lucide="scan-search" class="w-5 h-5"></i> Detect

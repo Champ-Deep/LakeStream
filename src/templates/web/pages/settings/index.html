@@ -14,7 +14,7 @@
   <!-- System Health Card -->
   <div class="card p-8">
     <div class="flex items-start gap-6">
-      <div class="w-14 h-14 brand-gradient rounded-2xl flex items-center justify-center flex-shrink-0 shadow-lg">
+      <div class="w-10 h-10 bg-navy dark:bg-gray-700 rounded-lg flex items-center justify-center flex-shrink-0">
         <i data-lucide="activity" class="w-7 h-7 text-white"></i>
       </div>
       <div class="flex-1">
@@ -35,7 +35,7 @@
   <!-- Proxy Configuration Card -->
   <div class="card p-8" x-data="proxySettings()">
     <div class="flex items-start gap-6">
-      <div class="w-14 h-14 brand-gradient rounded-2xl flex items-center justify-center flex-shrink-0 shadow-lg">
+      <div class="w-10 h-10 bg-navy dark:bg-gray-700 rounded-lg flex items-center justify-center flex-shrink-0">
         <i data-lucide="shield" class="w-7 h-7 text-white"></i>
       </div>
       <div class="flex-1">
@@ -83,7 +83,7 @@
         </button>
         <div class="ml-auto">
           <button @click="saveProxy()"
-            class="brand-gradient text-white px-6 py-2.5 rounded-full font-bold shadow-lg btn-hover-effect transition-all flex items-center gap-2">
+            class="brand-gradient text-white px-6 py-2.5 rounded-lg font-medium transition-all flex items-center gap-2">
             <i data-lucide="save" class="w-4 h-4"></i>
             Save Proxy
           </button>
@@ -95,7 +95,7 @@
   <!-- AI Extraction (LLM) Card -->
   <div class="card p-8" x-data="aiSettings()">
     <div class="flex items-start gap-6">
-      <div class="w-14 h-14 brand-gradient rounded-2xl flex items-center justify-center flex-shrink-0 shadow-lg">
+      <div class="w-10 h-10 bg-navy dark:bg-gray-700 rounded-lg flex items-center justify-center flex-shrink-0">
         <i data-lucide="brain" class="w-7 h-7 text-white"></i>
       </div>
       <div class="flex-1">
@@ -157,7 +157,7 @@
       <div class="flex items-center gap-3">
         <button @click="save()"
           :disabled="saving"
-          class="brand-gradient text-white px-6 py-2.5 rounded-full font-bold shadow-lg btn-hover-effect transition-all flex items-center gap-2">
+          class="brand-gradient text-white px-6 py-2.5 rounded-lg font-medium transition-all flex items-center gap-2">
           <i data-lucide="save" class="w-4 h-4"></i>
           <span x-text="saving ? 'Saving...' : 'Save AI Settings'"></span>
         </button>
@@ -170,7 +170,7 @@
   <!-- API Keys Card -->
   <div class="card p-8" x-data="apiKeyManager()">
     <div class="flex items-start gap-6">
-      <div class="w-14 h-14 brand-gradient rounded-2xl flex items-center justify-center flex-shrink-0 shadow-lg">
+      <div class="w-10 h-10 bg-navy dark:bg-gray-700 rounded-lg flex items-center justify-center flex-shrink-0">
         <i data-lucide="key" class="w-7 h-7 text-white"></i>
       </div>
       <div class="flex-1">
@@ -191,7 +191,7 @@
             class="input text-sm" @keydown.enter="createKey()">
         </div>
         <button @click="createKey()" :disabled="!newKeyName.trim() || creating"
-          class="brand-gradient text-white px-6 py-2.5 rounded-full font-bold shadow-lg btn-hover-effect transition-all flex items-center gap-2 disabled:opacity-50">
+          class="brand-gradient text-white px-6 py-2.5 rounded-lg font-medium transition-all flex items-center gap-2 disabled:opacity-50">
           <i data-lucide="plus" class="w-4 h-4"></i>
           Create Key
         </button>
@@ -238,7 +238,7 @@
   <!-- n8n Integration Card -->
   <div class="card p-8">
     <div class="flex items-start gap-6">
-      <div class="w-14 h-14 brand-gradient rounded-2xl flex items-center justify-center flex-shrink-0 shadow-lg">
+      <div class="w-10 h-10 bg-navy dark:bg-gray-700 rounded-lg flex items-center justify-center flex-shrink-0">
         <i data-lucide="webhook" class="w-7 h-7 text-white"></i>
       </div>
       <div class="flex-1">
@@ -378,7 +378,7 @@
             <i data-lucide="check" class="w-3 h-3 inline"></i> Settings saved
           </p>
           <button @click="saveSettings()"
-            class="brand-gradient text-white px-6 py-2.5 rounded-full font-bold shadow-lg btn-hover-effect transition-all flex items-center gap-2 ml-auto">
+            class="brand-gradient text-white px-6 py-2.5 rounded-lg font-medium transition-all flex items-center gap-2 ml-auto">
             <i data-lucide="save" class="w-4 h-4"></i>
             Save Settings
           </button>
@@ -455,7 +455,7 @@
     </div>
 
     <a href="/settings/api-docs"
-      class="brand-gradient text-white px-6 py-2.5 rounded-full font-bold shadow-lg btn-hover-effect transition-all inline-flex items-center gap-2">
+      class="brand-gradient text-white px-6 py-2.5 rounded-lg font-medium transition-all inline-flex items-center gap-2">
       <i data-lucide="book-open" class="w-4 h-4"></i>
       View Full Documentation
     </a>

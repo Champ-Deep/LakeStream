@@ -123,6 +123,13 @@ class Settings(BaseSettings):
     # Empty = every event is refused.
     data_layer_harbinger_webhook_secrets: str = ""
 
+    # The Collect screen of the web app is a caller of the data layer like any other product:
+    # its address, such as http://datalayer:8080, and a key made with
+    # python -m src.datalayer.keys create lakestream --scopes datasets:read datasets:write
+    # Empty = the screen says that collecting is not set up.
+    data_layer_url: str = ""
+    data_layer_key: str = ""
+
     # OpenRouter LLM extraction (AI-powered structured extraction)
     openrouter_api_key: str = ""  # Empty = AI extraction disabled
     llm_extraction_model: str = "anthropic/claude-haiku-4.5"

@@ -1,0 +1,19 @@
+{
+  "name": "lakestream-ui",
+  "private": true,
+  "description": "Builds the files the web screens load, so no page asks another company's server for a script, a style or a font.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "@alpinejs/collapse": "3.13.3",
+    "@fontsource-variable/jetbrains-mono": "5.2.8",
+    "@fontsource-variable/montserrat": "5.2.8",
+    "alpinejs": "3.13.3",
+    "cytoscape": "3.30.2",
+    "htmx.org": "1.9.10",
+    "lucide": "0.462.0",
+    "tailwindcss": "3.4.17"
+  }
+}

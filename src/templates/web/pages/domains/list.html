@@ -13,7 +13,7 @@
     </div>
     <button
       @click="open = true"
-      class="inline-flex items-center gap-2 px-5 py-2.5 brand-gradient text-white text-sm font-semibold rounded-xl shadow-lg hover:shadow-xl transition-all"
+      class="inline-flex items-center gap-2 px-5 py-2.5 brand-gradient text-white text-sm font-medium rounded-lg transition-all"
     >
       <i data-lucide="plus" class="w-4 h-4"></i>
       Add Site
@@ -381,7 +381,7 @@
           <button
             @click="submit()"
             :disabled="loading"
-            class="inline-flex items-center gap-2 px-5 py-2.5 brand-gradient text-white text-sm font-semibold rounded-xl shadow-lg hover:shadow-xl disabled:opacity-50 transition-all"
+            class="inline-flex items-center gap-2 px-5 py-2.5 brand-gradient text-white text-sm font-medium rounded-lg disabled:opacity-50 transition-all"
           >
             <template x-if="loading">
               <svg class="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24">

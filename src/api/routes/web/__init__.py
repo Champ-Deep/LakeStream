@@ -10,6 +10,7 @@ from fastapi import APIRouter
 from src.api.routes.web import (
     account,
     auth,
+    collect,
     dashboard,
     jobs,
     results,
@@ -22,6 +23,7 @@ router = APIRouter(tags=["web"])
 
 router.include_router(auth.router)
 router.include_router(dashboard.router)
+router.include_router(collect.router)
 router.include_router(jobs.router)
 router.include_router(results.router)
 router.include_router(tech.router)

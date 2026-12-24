@@ -1,0 +1,270 @@
+/* The Collect screens: a task in, rows with their proof out. */
+(() => {
+  const count = (n, one) => `${(n ?? 0).toLocaleString('en')} ${n === 1 ? one : `${one}s`}`;
+  const day = (value) => new Date(value).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const when = (value) => new Date(value).toLocaleString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const host = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return url; } };
+  const isOpen = (status) => status === 'queued' || status === 'running';
+  const statusWord = (status) => ({
+    queued: 'Waiting', running: 'Collecting', done: 'Done', failed: 'Stopped early',
+    cancelled: 'Stopped', expired: 'Erased',
+  })[status] ?? '';
+  const addressesIn = (text) => [...new Set((text.match(/https?:\/\/[^\s<>"]+/gi) ?? [])
+    .map((url) => url.replace(/[.,;:!?)\]}']+$/, '')))].filter((url) => URL.canParse(url));
+  const words = { count, day, when, host, statusWord };
+
+  const PAGE_PROBLEMS = {
+    not_found: 'The page does not exist any more',
+    blocked: 'The site does not let us read it',
+    http_error: 'The site answered with an error',
+    unreachable: 'The site could not be reached',
+    no_text: 'The page has no text',
+    timeout: 'The page took too long',
+    not_public: 'The address is not on the public web',
+    no_rows: 'Nothing on it fits your columns',
+    needs_model: 'Reading pages like this is not available right now. Tell your admin',
+    model_failed: 'We could not work out what is on it. Try again later',
+    unreadable: 'The page is built in a way we cannot read',
+  };
+
+  async function ask(path, body) {
+    let answer;
+    try {
+      answer = await fetch(`/api/collections${path}`, body === undefined ? {} : {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      });
+    } catch {
+      throw new Error('LakeStream could not be reached. Check your connection and try again.');
+    }
+    if (answer.status === 401) throw new Error('Your session ended. Sign in again.');
+    const got = await answer.json().catch(() => null);
+    if (answer.ok && got) return got;
+    const detail = got?.detail ?? got?.error;
+    throw new Error(typeof detail === 'string' ? detail : 'Something in the plan does not fit. Check it and try again.');
+  }
+
+  document.addEventListener('alpine:init', () => {
+    Alpine.data('collectNew', () => ({
+      ...words,
+      task: '', plan: null, planning: false, starting: false, error: null,
+      list: [], listError: null, keys: 0, sent: { body: '', id: '' },
+      examples: [
+        { title: 'Compare prices', task: 'Every plan of the five biggest email marketing tools: tool, plan, monthly price and contact limit' },
+        { title: 'Build a list', task: 'Private hospitals in Pune: name, address, number of beds and website' },
+        { title: 'Read one site', task: 'Every book on https://books.toscrape.com: title, price and whether it is in stock' },
+      ],
+
+      async init() {
+        const asked = new URLSearchParams(location.search);
+        this.task = (asked.get('task') ?? '').slice(0, 2000);
+        if (asked.get('again')) await this.again(asked.get('again'));
+        await this.load();
+      },
+      async load() {
+        try {
+          this.list = (await ask('')).collections;
+          this.listError = null;
+          if (this.list.some((c) => isOpen(c.status))) setTimeout(() => this.load(), 10_000);
+        } catch (e) { this.listError = e.message; }
+      },
+      /** The plan of an earlier collection, to start once more. */
+      async again(id) {
+        try {
+          const at = `/${encodeURIComponent(id)}`;
+          const [before, pages] = await Promise.all([ask(at), ask(`${at}/pages`)]);
+          this.task = before.task;
+          this.edit(before, pages.data.filter((p) => p.found_by === 'given').map((p) => p.url));
+          Object.assign(this.plan, { max_rows: before.max_rows, max_pages: before.max_pages, follow_pages: before.follow_pages });
+        } catch (e) { this.error = e.message; }
+      },
+      edit(plan, urls) {
+        const heading = (name) => { const plain = name.replace(/_+/g, ' ').trim(); return plain.charAt(0).toUpperCase() + plain.slice(1); };
+        this.plan = {
+          name: plan.name, one_row_per_page: plan.one_row_per_page, follow_pages: true,
+          columns: plan.columns.map((c) => ({ key: ++this.keys, name: heading(c.name), description: c.description })),
+          searches: plan.searches.map((text) => ({ key: ++this.keys, text })),
+          pages: urls.join('\n'), max_rows: 200, max_pages: Math.max(20, Math.min(200, urls.length)),
+        };
+        window.scrollTo(0, 0);
+      },
+      byHand() {
+        this.error = null;
+        this.edit({ name: this.task.trim().slice(0, 80), one_row_per_page: false, columns: [{ name: '', description: '' }], searches: [] }, addressesIn(this.task));
+      },
+      async makePlan() {
+        if (this.planning || this.task.trim().length < 3) return;
+        this.planning = true;
+        this.error = null;
+        try {
+          const urls = addressesIn(this.task);
+          const made = await ask('/plan', { task: this.task.trim() });
+          // Whoever names the pages wants those pages, not what a search finds.
+          this.edit({ ...made, searches: urls.length ? [] : made.searches }, urls);
+        } catch (e) { this.error = e.message; }
+        this.planning = false;
+      },
+      pagesNote() {
+        const skipped = this.plan.pages.split(/\s+/).find((part) => part && !/^https?:\/\//i.test(part));
+        if (skipped) return `Start each address with https://. This one is skipped: ${skipped.slice(0, 60)}`;
+        const urls = addressesIn(this.plan.pages);
+        return urls.length ? count(urls.length, 'page') : 'Optional. One address on each line.';
+      },
+      /** What still has to be filled in, or nothing. */
+      missing() {
+        const names = this.plan.columns.map((c) => c.name.trim().toLowerCase()).filter(Boolean);
+        if (!names.length) return 'Name at least one column.';
+        if (new Set(names).size !== names.length) return 'Two columns have the same name.';
+        const urls = addressesIn(this.plan.pages);
+        if (!urls.length && !this.plan.searches.some((s) => s.text.trim().length > 1)) return 'Give a page or a web search.';
+        if (urls.length > this.plan.max_pages) return `Most pages is lower than the ${urls.length} addresses you gave.`;
+        return '';
+      },
+      async start() {
+        if (this.starting || this.missing()) return;
+        this.starting = true;
+        this.error = null;
+        const { name, one_row_per_page, follow_pages, max_rows, max_pages } = this.plan;
+        const body = {
+          task: this.task.trim(), name: name.trim(), one_row_per_page, follow_pages, max_rows, max_pages,
+          columns: this.plan.columns.filter((c) => c.name.trim()).map((c) => ({ name: c.name.trim(), description: c.description.trim() })),
+          searches: this.plan.searches.map((s) => s.text.trim()).filter((text) => text.length > 1),
+          urls: addressesIn(this.plan.pages),
+        };
+        // The same plan sent twice is one collection. A changed plan is a new one.
+        const text = JSON.stringify(body);
+        if (this.sent.body !== text) {
+          const id = [...crypto.getRandomValues(new Uint8Array(16))].map((n) => n.toString(16).padStart(2, '0')).join('');
+          this.sent = { body: text, id };
+        }
+        try {
+          location.href = `/collect/${(await ask('', { ...body, request_id: this.sent.id })).id}`;
+        } catch (e) {
+          this.error = e.message;
+          this.starting = false;
+        }
+      },
+    }));
+
+    Alpine.data('collectOne', (id) => ({
+      ...words,
+      id, data: null, rows: [], pages: [], cursor: '', error: null, stopping: false,
+      tab: 'rows', find: '', sort: { name: null, down: false }, room: 100, cell: null, from: null, waits: 0,
+
+      init() {
+        this.load();
+        document.addEventListener('visibilitychange', () => { if (!document.hidden && this.going()) this.load(); });
+      },
+      going() { return isOpen(this.data?.status); },
+      async load() {
+        clearTimeout(this.timer);
+        if (this.loading) return;
+        this.loading = true;
+        try {
+          this.data = await ask(`/${id}`);
+          await this.loadRows();
+          if (this.tab === 'pages' || this.going()) this.pages = (await ask(`/${id}/pages`)).data;
+          this.error = null;
+        } catch (e) { this.error = e.message; }
+        this.loading = false;
+        // Often at first, then more slowly. Not at all while nobody looks.
+        if ((this.going() || this.error) && !document.hidden) {
+          this.timer = setTimeout(() => this.load(), Math.min(4_000 + 500 * this.waits++, 12_000));
+        }
+      },
+      async loadRows() {
+        const known = new Set(this.rows.map((row) => row.id));
+        for (;;) {
+          // The last part is asked for again until it is full, because rows are still added to it.
+          const part = await ask(`/${id}/rows?cursor=${encodeURIComponent(this.cursor)}`);
+          this.rows.push(...part.data.filter((row) => !known.has(row.id)));
+          if (!part.next_cursor) return;
+          this.cursor = part.next_cursor;
+        }
+      },
+      get lastPage() { return this.pages.filter((p) => p.fetched_at).sort((a, b) => (a.fetched_at < b.fetched_at ? 1 : -1))[0]?.url; },
+      progress() {
+        const { pages = 0, pages_read = 0, pages_failed = 0, rows = 0, max_rows = 1 } = this.data ?? {};
+        return Math.max(4, Math.min(100, 100 * Math.max(pages ? (pages_read + pages_failed) / pages : 0, rows / max_rows)));
+      },
+      note() {
+        const c = this.data;
+        if (!c) return '';
+        if (c.status === 'expired') return 'The rows were erased 30 days after it finished. Start it again to get fresh ones.';
+        if (c.status === 'cancelled') return c.rows ? 'You stopped it. The rows it had found are kept.' : 'You stopped it before it found any rows.';
+        if (c.problem === 'search_unavailable') return 'The web search did not answer. Give the pages yourself, or try again later.';
+        if (c.problem === 'nothing_found') return 'The searches found no pages. Try other searches, or give the pages yourself.';
+        if (c.problem === 'interrupted') return 'The server stopped in the middle. Start it again to get every row.';
+        if (c.status === 'failed') return 'It ended early because of a problem on our side.';
+        if (c.status !== 'done') return '';
+        if (c.limit_reached === 'rows') return `It stopped at your limit of ${count(c.max_rows, 'row')}. There may be more to find.`;
+        if (c.limit_reached === 'pages') return `It stopped at your limit of ${count(c.max_pages, 'page')}. There may be more to find.`;
+        if (c.limit_reached === 'time') return 'It stopped at the time limit. There may be more to find.';
+        return '';
+      },
+      async stop() {
+        this.stopping = true;
+        try { this.data = await ask(`/${id}/stop`, {}); await this.loadRows(); } catch (e) { this.error = e.message; }
+        this.stopping = false;
+      },
+      async show(tab) {
+        this.tab = tab;
+        if (tab === 'pages') try { this.pages = (await ask(`/${id}/pages`)).data; } catch (e) { this.error = e.message; }
+      },
+      pageWord(page) {
+        if (page.status === 'waiting') return 'Waiting';
+        if (page.status === 'failed') return PAGE_PROBLEMS[page.problem] ?? 'The page could not be read';
+        return count(page.rows, 'row');
+      },
+
+      names() { return this.data?.columns.map((c) => c.name) ?? []; },
+      sortBy(name) {
+        this.sort = this.sort.name !== name ? { name, down: false } : this.sort.down ? { name: null, down: false } : { name, down: true };
+      },
+      matching() {
+        const find = this.find.trim().toLowerCase();
+        const rows = find ? this.rows.filter((row) => Object.values(row.cells).some((c) => c?.value.toLowerCase().includes(find))) : this.rows;
+        const { name, down } = this.sort;
+        if (!name) return rows;
+        const value = (row) => row.cells[name]?.value ?? '';
+        const number = (text) => (/^[^\d]{0,4}\d[\d,.]*/.test(text) ? parseFloat(text.replace(/[^\d.]/g, '')) : NaN);
+        return [...rows].sort((a, b) => {
+          const [x, y] = [value(a), value(b)];
+          if (!x || !y) return x ? -1 : y ? 1 : 0;  // empty ones last, both ways
+          const [m, n] = [number(x), number(y)];
+          return (Number.isNaN(m) || Number.isNaN(n) ? x.localeCompare(y, 'en', { numeric: true }) : m - n) * (down ? -1 : 1);
+        });
+      },
+      shown() { return this.matching().slice(0, this.room); },
+
+      open(row, column, from) {
+        this.from = from;
+        this.cell = { row, column, ...row.cells[column] };
+        document.body.style.overflow = 'hidden';
+        this.$nextTick(() => this.$refs.proof.focus());
+      },
+      close() {
+        if (!this.cell) return;
+        this.cell = null;
+        document.body.style.overflow = '';
+        this.from?.focus();
+      },
+      keepInside(event) {
+        const stops = [...this.$refs.proof.querySelectorAll('a, button')];
+        const edge = event.shiftKey ? stops[0] : stops.at(-1);
+        if (document.activeElement === edge || document.activeElement === this.$refs.proof && event.shiftKey) {
+          event.preventDefault();
+          (event.shiftKey ? stops.at(-1) : stops[0]).focus();
+        }
+      },
+      /** The quote, with the value marked in it. Both are text from a web page, so they are escaped. */
+      proof() {
+        if (!this.cell) return '';
+        const safe = (text) => { const span = document.createElement('span'); span.textContent = text; return span.innerHTML; };
+        const { quote, value } = this.cell;
+        const at = quote.toLowerCase().indexOf(value.toLowerCase());
+        if (at < 0) return safe(quote);
+        return `${safe(quote.slice(0, at))}<mark>${safe(quote.slice(at, at + value.length))}</mark>${safe(quote.slice(at + value.length))}`;
+      },
+    }));
+  });
+})();

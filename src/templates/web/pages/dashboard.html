@@ -86,8 +86,7 @@
         <button
           @click="submit()"
           :disabled="loading || !domain"
-          class="brand-gradient text-white px-8 py-3.5 rounded-full font-bold shadow-lg
-            btn-hover-effect transition-all disabled:opacity-50 flex items-center gap-2 flex-shrink-0"
+          class="brand-gradient text-white px-8 py-3.5 rounded-lg font-medium transition-all disabled:opacity-50 flex items-center gap-2 flex-shrink-0"
           id="start-scrape-btn"
         >
           <template x-if="!loading">
@@ -460,7 +459,7 @@
 
   <!-- Help Tip -->
   <div class="brand-gradient-subtle rounded-3xl p-6 flex items-start gap-5">
-    <div class="w-12 h-12 brand-gradient rounded-2xl flex items-center justify-center flex-shrink-0 shadow-lg">
+    <div class="w-10 h-10 bg-navy dark:bg-gray-700 rounded-lg flex items-center justify-center flex-shrink-0">
       <i data-lucide="lightbulb" class="w-6 h-6 text-white"></i>
     </div>
     <div class="flex-1">
@@ -490,7 +489,7 @@
         </button>
 
         <div class="flex items-center gap-3 mb-6">
-          <div class="w-12 h-12 brand-gradient rounded-2xl flex items-center justify-center shadow-lg">
+          <div class="w-10 h-10 bg-navy dark:bg-gray-700 rounded-lg flex items-center justify-center">
             <i data-lucide="cpu" class="w-6 h-6 text-white"></i>
           </div>
           <div>

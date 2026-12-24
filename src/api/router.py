@@ -5,6 +5,7 @@ from src.api.routes import (
     auth,
     champset,
     clerk_webhooks,
+    collections,
     discover,
     domains,
     enrich,
@@ -55,3 +56,4 @@ api_router.include_router(settings.router)
 api_router.include_router(signals.router)
 api_router.include_router(clerk_webhooks.router)
 api_router.include_router(champset.router)
+api_router.include_router(collections.router)

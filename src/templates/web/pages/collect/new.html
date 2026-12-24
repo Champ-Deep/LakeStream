@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block title %}Collect - LakeStream{% endblock %}
+{% block content %}
+<script src="/static/js/collect.js?v=1"></script>
+{% if not ready %}
+<h1 class="text-2xl font-bold tracking-tight sm:text-3xl">Collecting is not set up yet</h1>
+<p class="mt-3 max-w-[70ch] text-slate-500 dark:text-gray-400">An admin has to connect this server to its data layer first. The guide for the server says how. You can still scrape a site from the dashboard.</p>
+<a href="/" class="btn-secondary mt-6">Go to the dashboard</a>
+{% else %}
+<div x-data="collectNew()">
+
+  <form x-show="!plan" @submit.prevent="makePlan()">
+    <h1 class="text-2xl font-bold tracking-tight sm:text-3xl"><label for="task">What should we collect from the web?</label></h1>
+    <p class="mt-2 max-w-[90ch] text-slate-500 dark:text-gray-400">Say it in your own words. You get a table, and for every value the words on the page it came from.</p>
+
+    <div class="mt-6 rounded-xl border border-slate-300 bg-white transition focus-within:border-navy focus-within:ring-4 focus-within:ring-navy/10 dark:border-gray-600 dark:bg-gray-900 dark:focus-within:border-gray-400 dark:focus-within:ring-white/10">
+      <textarea id="task" rows="4" maxlength="2000" x-model="task" :disabled="planning"
+        @keydown.ctrl.enter="$event.target.form.requestSubmit()" @keydown.meta.enter="$event.target.form.requestSubmit()"
+        placeholder="Name what each row is, and what you want to know about it. Paste page addresses if you have them."
+        class="block w-full resize-y rounded-xl border-0 bg-transparent p-4 text-base leading-relaxed outline-none !shadow-none placeholder:text-slate-400 sm:p-5"></textarea>
+      <div class="flex flex-wrap items-center gap-2 border-t border-slate-200 p-3 dark:border-gray-700">
+        <button type="submit" class="btn-primary" :disabled="task.trim().length < 3 || planning">
+          <span x-text="planning ? 'Making a plan' : 'Make a plan'">Make a plan</span>
+          <i data-lucide="arrow-right" class="h-4 w-4"></i>
+        </button>
+        <button type="button" class="btn-secondary" :disabled="task.trim().length < 3 || planning" @click="byHand()">Write the plan myself</button>
+        <p x-show="planning" x-cloak role="status" class="flex items-center gap-2 px-2 text-sm text-slate-500 dark:text-gray-400">
+          <span class="collect-dots" aria-hidden="true"><span></span><span></span><span></span></span> This can take half a minute
+        </p>
+      </div>
+    </div>
+    <p x-show="error" x-cloak x-text="error" role="alert" class="notice-error mt-4"></p>
+
+    <div class="mt-6" x-show="!task.trim()">
+      <h2 class="text-sm font-semibold">Or start from one of these</h2>
+      <ul class="mt-3 grid gap-3 md:grid-cols-3">
+        <template x-for="example in examples" :key="example.title">
+          <li class="flex">
+            <button type="button" @click="task = example.task; $nextTick(() => document.getElementById('task').focus())"
+              class="group flex w-full flex-col rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-slate-400 dark:border-gray-700 dark:bg-gray-900 dark:hover:border-gray-500">
+              <span class="text-sm font-semibold" x-text="example.title"></span>
+              <span class="mt-1 text-sm text-slate-500 dark:text-gray-400" x-text="example.task"></span>
+            </button>
+          </li>
+        </template>
+      </ul>
+    </div>
+  </form>
+
+  <template x-if="plan">
+    <form @submit.prevent="start()" aria-label="The plan">
+      <button type="button" @click="plan = null; error = null" class="-ml-2 inline-flex min-h-[2.75rem] items-center gap-1.5 px-2 text-sm text-slate-500 hover:text-navy dark:text-gray-400 dark:hover:text-white"><i data-lucide="arrow-left" class="h-4 w-4"></i> Change the question</button>
+      <h1 class="mt-1 text-2xl font-bold tracking-tight sm:text-3xl" tabindex="-1" x-init="$el.focus()">Check the plan</h1>
+      <p class="mt-2 text-slate-500 dark:text-gray-400">Nothing has been read yet. Change what you like, then start.</p>
+
+      <div class="mt-6 grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-10">
+        <div class="space-y-6">
+          <label class="block"><span class="text-sm font-semibold">Name</span>
+            <input required maxlength="120" x-model="plan.name" class="field mt-1.5"></label>
+
+          <fieldset>
+            <legend class="text-sm font-semibold">Columns</legend>
+            <p class="mt-1 text-sm text-slate-500 dark:text-gray-400">The first one says what each row is about.</p>
+            <ul class="mt-3 space-y-2">
+              <template x-for="(column, i) in plan.columns" :key="column.key">
+                <li class="flex items-start gap-1">
+                  <div class="grid min-w-0 flex-1 gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                    <input :aria-label="`Column ${i + 1} name`" placeholder="Name" maxlength="60" x-model="column.name" class="field font-medium">
+                    <input :aria-label="`Column ${i + 1} description`" placeholder="What belongs in it (optional)" maxlength="300" x-model="column.description" class="field">
+                  </div>
+                  <button type="button" class="icon-button shrink-0 disabled:opacity-30" :disabled="plan.columns.length === 1"
+                    :aria-label="`Remove column ${column.name || i + 1}`" @click="plan.columns.splice(i, 1)"><i data-lucide="x" class="h-4 w-4"></i></button>
+                </li>
+              </template>
+            </ul>
+            <button type="button" class="btn-secondary mt-3" x-show="plan.columns.length < 20" @click="plan.columns.push({ key: ++keys, name: '', description: '' })"><i data-lucide="plus" class="h-4 w-4"></i> Add a column</button>
+          </fieldset>
+        </div>
+
+        <div class="space-y-6">
+          <label class="block"><span class="text-sm font-semibold">Pages to read</span>
+            <textarea rows="3" x-model="plan.pages" placeholder="https://example.com/list" class="field mt-1.5 resize-y break-all"></textarea>
+            <span class="mt-1 block text-sm text-slate-500 dark:text-gray-400" x-text="pagesNote()"></span></label>
+
+          <fieldset>
+            <legend class="text-sm font-semibold">Web searches</legend>
+            <p class="mt-1 text-sm text-slate-500 dark:text-gray-400">The pages these find are read too.</p>
+            <ul class="mt-3 space-y-2">
+              <template x-for="(search, i) in plan.searches" :key="search.key">
+                <li class="flex gap-1">
+                  <input :aria-label="`Search ${i + 1}`" maxlength="400" x-model="search.text" class="field">
+                  <button type="button" class="icon-button shrink-0" :aria-label="`Remove search ${i + 1}`" @click="plan.searches.splice(i, 1)"><i data-lucide="x" class="h-4 w-4"></i></button>
+                </li>
+              </template>
+            </ul>
+            <button type="button" class="btn-secondary mt-3" x-show="plan.searches.length < 10" @click="plan.searches.push({ key: ++keys, text: '' })"><i data-lucide="plus" class="h-4 w-4"></i> Add a search</button>
+          </fieldset>
+
+          <div class="grid grid-cols-2 gap-4">
+            <label class="block"><span class="text-sm font-semibold">Most rows</span>
+              <input type="number" inputmode="numeric" required min="1" max="2000" x-model.number="plan.max_rows" class="field mt-1.5"></label>
+            <label class="block"><span class="text-sm font-semibold">Most pages</span>
+              <input type="number" inputmode="numeric" required min="1" max="200" x-model.number="plan.max_pages" class="field mt-1.5"></label>
+          </div>
+          <label class="flex cursor-pointer gap-3"><input type="checkbox" x-model="plan.follow_pages" class="mt-0.5 h-5 w-5 shrink-0 accent-brand-red">
+            <span><span class="block text-sm font-medium">Go on to the next page of a list</span><span class="block text-sm text-slate-500 dark:text-gray-400">Reads page 2, 3 and so on, up to your limits.</span></span></label>
+          <label class="flex cursor-pointer gap-3"><input type="checkbox" x-model="plan.one_row_per_page" class="mt-0.5 h-5 w-5 shrink-0 accent-brand-red">
+            <span><span class="block text-sm font-medium">Each page is about one thing</span><span class="block text-sm text-slate-500 dark:text-gray-400">For example, each address is one company's own site.</span></span></label>
+        </div>
+      </div>
+
+      <p x-show="error" x-cloak x-text="error" role="alert" class="notice-error mt-6"></p>
+      <div class="sticky bottom-0 -mx-4 mt-8 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-slate-200 bg-slate-50 px-4 py-4 dark:border-gray-800 dark:bg-gray-950 sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10">
+        <button type="submit" class="btn-primary" :disabled="starting || !!missing()" x-text="starting ? 'Starting' : 'Start collecting'"></button>
+        <p class="text-sm text-slate-500 dark:text-gray-400" x-text="missing()"></p>
+      </div>
+    </form>
+  </template>
+
+  <section x-show="!plan && list.length" x-cloak aria-labelledby="earlier" class="mt-12">
+    <h2 id="earlier" class="text-lg font-semibold">Collections</h2>
+    <ul class="mt-3 divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white dark:divide-gray-800 dark:border-gray-700 dark:bg-gray-900">
+      <template x-for="c in list" :key="c.id">
+        <li><a :href="`/collect/${c.id}`" class="grid gap-x-6 gap-y-1 px-4 py-4 transition hover:bg-slate-50 dark:hover:bg-gray-800 sm:grid-cols-[minmax(0,1fr)_7rem_14rem_7rem] sm:items-center">
+          <span class="min-w-0"><span class="block truncate text-sm font-semibold" x-text="c.name"></span>
+            <span class="block truncate text-sm text-slate-500 dark:text-gray-400" x-text="c.by ? `${c.by}: ${c.task}` : c.task"></span></span>
+          <span class="collect-status" :data-status="c.status" x-text="statusWord(c.status)"></span>
+          <span class="text-sm tabular-nums text-slate-500 dark:text-gray-400" x-text="c.rows == null ? '' : `${count(c.rows, 'row')} from ${count(c.pages_read, 'page')}`"></span>
+          <time class="text-sm text-slate-500 dark:text-gray-400 sm:text-right" :datetime="c.created_at" x-text="day(c.created_at)"></time>
+        </a></li>
+      </template>
+    </ul>
+  </section>
+  <p x-show="listError" x-cloak class="notice-error mt-8" x-text="listError"></p>
+</div>
+{% endif %}
+{% endblock %}
