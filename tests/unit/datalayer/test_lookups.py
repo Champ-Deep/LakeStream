@@ -170,9 +170,9 @@ async def test_a_repeat_gets_the_same_lookup_and_pays_once(pool, client, cap, fa
 async def test_a_double_click_pays_once(client, cap, fake, monkeypatch):
     call = treg.call
 
-    async def slow(*args):
+    async def slow(*args, **kwargs):
         await asyncio.sleep(0.2)
-        return await call(*args)
+        return await call(*args, **kwargs)
 
     monkeypatch.setattr(treg, "call", slow)
     got = await asyncio.gather(look(client), look(client))
@@ -183,9 +183,9 @@ async def test_a_double_click_pays_once(client, cap, fake, monkeypatch):
 async def test_a_caller_that_hangs_up_does_not_lose_the_answer(client, cap, fake, monkeypatch):
     call = treg.call
 
-    async def slow(*args):
+    async def slow(*args, **kwargs):
         await asyncio.sleep(0.3)
-        return await call(*args)
+        return await call(*args, **kwargs)
 
     monkeypatch.setattr(treg, "call", slow)
     with pytest.raises(TimeoutError):
@@ -214,6 +214,21 @@ async def test_a_bought_answer_is_free_for_everyone_for_30_days(pool, client, ca
     assert await pool.fetchval("SELECT sum(charged_usd) FROM lookups") == Decimal("0.04")
 
 
+async def test_nothing_about_a_person_stays_after_30_days(pool, client, cap, fake):
+    fake.answer = fake.paid({"valid": None})
+    check = {"kind": "email_check", "input": {"email": "a@acme.example"}, "max_cost_usd": 0.1}
+    await look(client, body=check)  # a miss
+    fake.answer = httpx.ReadTimeout("slow")
+    await look(client, "k2", check)  # never answered
+    await pool.execute("UPDATE lookups SET created_at = created_at - interval '31 days'")
+    assert (await lookups.clear_old_answers(), await lookups.clear_old_answers()) == (2, 0)
+    for row in await pool.fetch("SELECT * FROM lookups"):
+        assert (row["output"], row["address_uid"], row["input_hash"], row["body_hash"]) == (
+            None, None, "", "")
+    refused(await look(client, "k2", check), 422, "idempotency_key_reused")
+    assert len(fake.calls) == 2
+
+
 async def test_a_miss_can_cost_money_and_is_not_kept(client, cap, fake):
     fake.answer = fake.paid({"email": None}, "5000")
     body = (await look(client)).json()
@@ -232,6 +247,9 @@ async def test_a_miss_can_cost_money_and_is_not_kept(client, cap, fake):
     lambda _: httpx.Response(202, json={"_treg": {"charged_micro": 20000}}),
     lambda _: httpx.Response(200, json={"_treg": {"outcome": "pending"}}),
     lambda _: httpx.Response(504, text="gateway timeout"),
+    lambda _: httpx.Response(504, json={}, headers={"x-treg-call-id": "c1"}),
+    lambda _: httpx.Response(408, text="gateway timeout"),
+    lambda _: httpx.Response(503, text="gateway", headers={"retry-after": "1"}),
     lambda _: httpx.Response(200, text="<html>"),
     lambda _: httpx.Response(200, json={"output": FOUND}, headers={"x-treg-cost-micro": "?"}),
 ])
@@ -243,6 +261,152 @@ async def test_the_whole_amount_stays_held(client, cap, fake, answer):
     assert (await left(client))["reserved_usd"] == 0.1 and len(fake.calls) == 1
     await look(client)  # a repeat asks nobody
     assert len(fake.calls) == 1
+
+
+async def test_a_held_amount_stays_over_midnight_and_month_end(pool, client, cap, fake):
+    fake.answer = httpx.ReadTimeout("slow")
+    await look(client, body=ASK | {"max_cost_usd": 1})
+    await pool.execute("UPDATE lookups SET created_at = created_at - interval '40 days'")
+    other = ASK | {"input": {"full_name": "Asha Two", "company_domain": "acme.example"}}
+    refused(await look(client, "k2", other), 402, "spend_cap_reached")
+    assert len(fake.calls) == 1
+
+
+def slow(_):
+    return httpx.Response(202, json={}, headers={"x-treg-call-id": "c7"})
+
+
+def finished(request):
+    if request.url.path.endswith("/result"):
+        return httpx.Response(200, json={"output": FOUND, "_treg": {"served_by": "b"}})
+    return httpx.Response(200, json={"charged_micro": 30000})
+
+
+async def test_asking_again_collects_the_pending_lookup(pool, client, cap, fake):
+    fake.answer = slow
+    first = (await look(client)).json()
+    fake.answer = finished
+    again = (await look(client, "k2")).json()
+    assert (again["id"], again["status"], again["cost_usd"]) == (first["id"], "done", 0.03)
+    assert [c.method for c in fake.calls] == ["POST", "GET", "GET"]
+    assert await pool.fetchval("SELECT count(*) FROM lookups") == 1
+
+
+async def aged(pool, interval):
+    await pool.execute(
+        f"UPDATE lookups SET created_at = created_at - interval '{interval}'")
+
+
+async def test_a_slow_call_that_failed_gives_the_money_back(pool, client, cap, fake):
+    fake.answer = slow
+    first = (await look(client)).json()["id"]
+    fake.answer = lambda r: httpx.Response(404, json={}) if r.url.path.endswith(
+        "/result") else httpx.Response(200, json={"charged_micro": 0})
+    await lookups.collect_pending()  # it may still be running
+    assert (await left(client))["reserved_usd"] == 0.1
+    await aged(pool, "61 minutes")
+    await lookups.collect_pending()
+    body = (await client.get(f"/api/v1/lookups/{first}")).json()
+    assert (body["status"], body["problem"], body["cost_usd"]) == ("failed", "provider_error", 0)
+    assert (await left(client))["reserved_usd"] == 0
+
+
+@pytest.mark.parametrize("result, record", [
+    (404, {"charged_micro": 30000}), (404, {}), (404, {"charged_micro": None}),
+    (202, {"charged_micro": 0}), (500, {"charged_micro": 0}), (401, {"charged_micro": 0}),
+])
+async def test_an_old_call_that_may_have_cost_money_stays_held(
+        pool, client, cap, fake, result, record):
+    fake.answer = slow
+    await look(client)
+    await aged(pool, "2 hours")
+    fake.answer = lambda r: httpx.Response(result, json={}) if r.url.path.endswith(
+        "/result") else httpx.Response(200, json=record)
+    await lookups.collect_pending()
+    assert (await left(client))["reserved_usd"] == 0.1
+
+
+async def test_asking_again_after_a_timeout_sends_the_same_request(pool, client, cap, fake):
+    good = fake.answer
+    fake.answer = httpx.ReadTimeout("slow")
+    first = (await look(client)).json()
+    fake.answer = good
+    again = (await look(client, "k2", ASK | {"max_cost_usd": 1})).json()
+    assert (again["id"], again["status"], again["cost_usd"]) == (first["id"], "done", 0.02)
+    one, two = fake.calls
+    for name in ("idempotency-key", "x-treg-route-max-cost"):
+        assert one.headers[name] == two.headers[name]
+    assert one.content == two.content
+    now = await left(client)
+    assert (now["spent_usd"], now["reserved_usd"]) == (0.02, 0)
+    assert await pool.fetchval("SELECT count(*) FROM lookups") == 1
+
+
+async def test_a_refused_repeat_says_nothing_about_the_lost_request(client, cap, fake):
+    fake.answer = httpx.ReadTimeout("slow")
+    await look(client)
+    for answer in (
+            httpx.ConnectError("down"), httpx.ReadTimeout("slow"),
+            lambda _: httpx.Response(409, json={}),
+            lambda _: httpx.Response(422, json={}, headers={"x-treg-error": "1"}),
+            # Pages from something between us and Treg.
+            *(lambda _, s=s: httpx.Response(s, text="<html>") for s in (400, 403, 404, 429))):
+        fake.answer = answer
+        assert (await look(client, "k2")).json()["status"] == "pending"
+        assert (await left(client))["reserved_usd"] == 0.1
+
+
+async def test_a_lost_request_is_sent_again_once_at_a_time_and_for_a_day(
+        pool, client, cap, fake):
+    good = fake.answer
+    fake.answer = httpx.ReadTimeout("slow")
+    await look(client)
+    await aged(pool, "25 hours")
+    await look(client, "k2")
+    assert len(fake.calls) == 1
+    await pool.execute("UPDATE lookups SET created_at = now()")
+    fake.answer = good
+    got = await asyncio.gather(*(look(client, f"m{i}") for i in range(5)))
+    assert len(fake.calls) == 2 and {r.status_code for r in got} == {201}
+
+
+async def test_a_stored_answer_is_given_before_a_lost_request_is_sent_again(
+        pool, client, cap, fake):
+    good = fake.answer
+    fake.answer = httpx.ReadTimeout("slow")
+    first = (await look(client)).json()["id"]
+    await pool.execute("UPDATE lookups SET input_hash = 'x' || input_hash")
+    fake.answer = good
+    await look(client, "k2")
+    await pool.execute("UPDATE lookups SET input_hash = ltrim(input_hash, 'x')")
+    body = (await look(client, "k3")).json()
+    assert body["from_cache"] and len(fake.calls) == 2 and lookups._resending == set()
+    assert (await client.get(f"/api/v1/lookups/{first}")).json()["status"] == "pending"
+
+
+async def test_a_lookup_the_service_died_in_is_picked_up_again(pool, client, cap, fake):
+    good = fake.answer
+    fake.answer = httpx.ReadTimeout("slow")
+    first = (await look(client)).json()["id"]
+    await pool.execute("UPDATE lookups SET status = 'running'")
+    await aged(pool, "5 minutes")
+    fake.answer = good
+    assert (await look(client, "k2")).json()["id"] == first
+    assert (await left(client))["spent_usd"] == 0.02
+
+
+async def test_the_same_question_at_the_same_time_is_paid_once(client, cap, fake):
+    got = await asyncio.gather(*(look(client, f"k{i}") for i in range(5)))
+    assert len(fake.calls) == 1 and {r.status_code for r in got} <= {201, 409}
+
+
+async def test_the_hourly_job_settles_what_nobody_read_again(client, cap, fake):
+    fake.answer = slow
+    await look(client)
+    fake.answer = finished
+    await lookups.collect_pending()
+    now = await left(client)
+    assert (now["spent_usd"], now["reserved_usd"]) == (0.03, 0)
 
 
 async def test_a_pending_lookup_is_collected_and_settled(pool, client, cap, fake):
@@ -273,6 +437,11 @@ async def test_a_person_settles_what_never_became_known(pool, client, cap, fake)
     lookup = UUID((await look(client)).json()["id"])
     assert not await spend.settle(lookup, Decimal(0), "test")  # it may still be running
     await pool.execute("UPDATE lookups SET created_at = created_at - interval '6 minutes'")
+    for bad in ("-5", "NaN", "Infinity"):
+        with pytest.raises(ValueError, match="amount"):
+            await spend.settle(lookup, Decimal(bad), "test")
+        with pytest.raises(ValueError, match="amount"):
+            await spend.set_cap("champsets", Decimal(1), Decimal(bad), "test")
     assert await spend.settle(lookup, Decimal("0.02"), "test")
     assert not await spend.settle(lookup, Decimal(0), "test")
     body = (await client.get(f"/api/v1/lookups/{lookup}")).json()

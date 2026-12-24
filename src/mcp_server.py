@@ -11,9 +11,9 @@ import sys
 from typing import Any
 from uuid import UUID
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer
 
-mcp = FastMCP(
+mcp = MCPServer(
     "LakeStream",
     instructions=(
         "LakeStream is a B2B web scraping and data extraction platform.\n\n"

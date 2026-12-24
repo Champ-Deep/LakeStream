@@ -17,6 +17,7 @@ from src.datalayer.keys import Key
 
 log = structlog.get_logger()
 
+CURSOR = r"^((lookup|page|search):[^\x00]+)?$"
 MIN_CALLS = 20  # fewer say too little for a score
 
 # What each problem can be said about.
@@ -30,6 +31,19 @@ def address_uid(email: str) -> str:
     """The ecosystem contract's id for an email address (its section 1)."""
     digest = hashlib.sha256(f"em:{email.strip().lower()}".encode()).hexdigest()
     return f"per_{digest[:32]}"
+
+
+def answer_hash(kind: str, question: str, output: dict[str, Any]) -> str:
+    return key_hash(json.dumps([kind, question, output], sort_keys=True))
+
+
+async def hold_reports(conn: Any, exclusive: bool = False) -> None:
+    """Keep reports out until this transaction ends, or with ``exclusive`` keep answers out.
+
+    Otherwise a report and an answer stored at the same moment would miss each other.
+    """
+    name = "pg_advisory_xact_lock" + ("" if exclusive else "_shared")
+    await conn.execute(f"SELECT {name}(hashtextextended('reports', 0))")
 
 
 async def count_call(type_: str, name: str, usable: bool) -> None:
@@ -92,13 +106,17 @@ def _view(row: Any) -> dict[str, Any]:
             "created_at": stamp(row["created_at"])}
 
 
+def one_of(lookup_id: UUID | None, address: str | None) -> None:
+    if (lookup_id is None) == (address is None):
+        raise ApiError("invalid_request", "Give either lookup_id or address_uid")
+
+
 async def report(
     key: Key, problem: str, lookup_id: UUID | None, address: str | None, idempotency_key: str,
     request_id: str, actor_type: str = "api_key",
 ) -> tuple[dict[str, Any], bool]:
     """Flag every stored copy of a wrong answer. Returns the report and whether it is a repeat."""
-    if (lookup_id is None) == (address is None):
-        raise ApiError("invalid_request", "Give either lookup_id or address_uid")
+    one_of(lookup_id, address)
     body_hash = key_hash(json.dumps([problem, str(lookup_id), address]))
     async with (await get_pool()).acquire() as conn, conn.transaction():
         await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
@@ -112,7 +130,8 @@ async def report(
                                "This Idempotency-Key was used with a different body")
             return _view(before), True
 
-        kind = question = output = None
+        await hold_reports(conn, exclusive=True)
+        kind = question = output = answer = None
         if lookup_id:
             row = await conn.fetchrow(
                 "SELECT * FROM lookups WHERE id = $1 AND product = $2", lookup_id, key.product)
@@ -122,21 +141,26 @@ async def report(
                 raise ApiError("invalid_request",
                                f"lookup_id: this lookup gave nothing that can be a {problem}",
                                "lookup_id")
+            if row["output"] is None:
+                raise ApiError("invalid_request", "lookup_id: this answer was erased after 30 "
+                               "days. Report the address_uid instead.", "lookup_id")
+            answer = answer_hash(row["kind"], row["input_hash"], row["output"])
             kind, question, output = row["kind"], row["input_hash"], row["output"]
             address = row["address_uid"]
         # The same answer can be stored for other questions and other products.
         flagged = await conn.fetch(
             "UPDATE lookups SET flagged = $1, flagged_at = now() "
             "WHERE flagged IS NULL AND found AND "
-            "(id = $2 OR address_uid = $3 OR (kind = $4 AND input_hash = $5 AND output = $6)) "
-            "RETURNING product", problem, lookup_id, address, kind, question, output)
+            "(address_uid = $2 OR (kind = $3 AND input_hash = $4 AND output = $5)) "
+            "RETURNING product", problem, address, kind, question, output)
         # Only the caller's own count: it is never told that another product asked too.
         mine = sum(r["product"] == key.product for r in flagged)
         saved = await conn.fetchrow(
             "INSERT INTO record_reports (product, key_id, idempotency_key, body_hash, problem, "
-            "lookup_id, address_uid, lookups_flagged) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) "
+            "lookup_id, address_uid, answer_hash, lookups_flagged) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) "
             "RETURNING *", key.product, key.id, idempotency_key, body_hash, problem, lookup_id,
-            address, mine)
+            address, answer, mine)
         await write_audit(
             conn, actor_type=actor_type, actor_id=key.product, key_id=key.id,
             owner_id=key.product, action="record_report.create", target_type="record_report",

@@ -7,6 +7,7 @@ venv/
 .env
 .env-*
 .env.local
+.env.datalayer
 .pytest_cache/
 env/
 .mypy_cache/

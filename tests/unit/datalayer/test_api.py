@@ -152,6 +152,12 @@ async def test_unknown_products_and_scopes_make_no_key(pool):
 # --- pages ----------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("url", ["http://[::1/", "http://[::1/x"])
+async def test_a_broken_address_is_a_bad_request(client, site, url):
+    refused(await client.post("/api/v1/pages/fetch", json={"url": url}),
+            400, "invalid_request", "url")
+
+
 async def test_a_page_is_fetched_once_for_every_product(client, site):
     site.calls = []
     first = (await client.post("/api/v1/pages/fetch",
@@ -310,3 +316,11 @@ async def test_a_fault_of_ours_shows_no_detail(client, monkeypatch):
 
 async def test_migrations_run_once(pool):
     assert await db.migrate() == []
+
+
+def test_both_dependency_files_ask_for_the_same_mcp():
+    """The image installs requirements.txt and CI installs both."""
+    root = Path(__file__).parents[3]
+    lines = (root / "requirements.txt").read_text().split()
+    wanted = next(x for x in lines if x.startswith("mcp["))
+    assert f'"{wanted}"' in (root / "pyproject.toml").read_text()

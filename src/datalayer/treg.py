@@ -73,8 +73,13 @@ def _charge(resp: httpx.Response, info: dict[str, Any]) -> Decimal | None:
                   resp.headers.get("x-treg-cost-micro"), info.get("charged_micro")):
         if micro is not None:
             return _usd(micro)
-    from_treg = info or any(h.startswith("x-treg-") for h in resp.headers)
-    return Decimal(0) if from_treg or 400 <= resp.status_code < 500 else None
+    if resp.status_code in (408, 499, 504):  # somebody gave up waiting
+        return None
+    return Decimal(0) if info or _from_treg(resp) or 400 <= resp.status_code < 500 else None
+
+
+def _from_treg(resp: httpx.Response) -> bool:
+    return any(h.startswith("x-treg-") for h in resp.headers)
 
 
 def _refusal(resp: httpx.Response, body: dict[str, Any]) -> str:
@@ -90,18 +95,21 @@ def _refusal(resp: httpx.Response, body: dict[str, Any]) -> str:
 
 async def call(
     agent: str, body: dict[str, Any], max_cost: Decimal, reference: str, product: str,
+    repeat: bool = False,
 ) -> Answer:
-    """One paid call. ``reference`` makes a repeat of it free."""
+    """One paid call. ``reference`` makes a ``repeat`` of it free."""
     headers = {
         "Idempotency-Key": reference,
-        "X-Treg-Route-Max-Cost": format(max_cost, "f"),
+        "X-Treg-Route-Max-Cost": format(max_cost.normalize(), "f"),
         "X-Treg-Meta": f"customer={product}, feature=data-layer",
     }
     try:
         async with _client() as client:
             resp = await client.post(f"/call/{agent}", json=body, headers=headers)
             wait = resp.headers.get("retry-after", "")
-            if resp.status_code == 503 and wait.isdigit() and 0 < int(wait) <= 5:
+            # Only Treg's own 503 says that nothing was billed.
+            if (resp.status_code == 503 and _from_treg(resp)
+                    and wait.isdigit() and 0 < int(wait) <= 5):
                 await asyncio.sleep(int(wait))
                 resp = await client.post(f"/call/{agent}", json=body, headers=headers)
     except (httpx.ConnectError, httpx.ConnectTimeout):
@@ -111,6 +119,8 @@ async def call(
 
     answer = _json(resp)
     info = _info(answer)
+    if repeat and not info and not _from_treg(resp):
+        return Answer("pending")  # somebody in between, who knows nothing of the first request
     call_id = resp.headers.get("x-treg-call-id")
     source = resp.headers.get("x-treg-served-by") or info.get("served_by")
     charged = _charge(resp, info)
@@ -130,8 +140,13 @@ def _output(answer: dict[str, Any]) -> dict[str, Any]:
     return output if isinstance(output, dict) else {}
 
 
-async def collect(call_id: str) -> Answer:
-    """The answer to a call that was still running. Free."""
+async def collect(call_id: str, overdue: bool = False) -> Answer:
+    """The answer to a call that was still running. Free.
+
+    Treg stores a result for a successful call only, and does not bill a failed one.
+    Its docs name no status for "failed", so a call counts as failed once it is
+    ``overdue``, has no result and was charged exactly 0. Any other charge stays held.
+    """
     try:
         async with _client() as client:
             result = await client.get(f"/calls/{quote(call_id, safe='')}/result")
@@ -143,6 +158,8 @@ async def collect(call_id: str) -> Answer:
     charged = _usd(facts.get("charged_micro")) if record.is_success else None
     if (result.status_code != 200 or charged is None or info.get("outcome") == "pending"
             or not isinstance(answer.get("output"), dict)):
+        if overdue and charged == 0 and result.status_code in (404, 409, 410, 422):
+            return Answer("failed", problem="provider_error", charged_usd=charged, call_id=call_id)
         return Answer("pending", call_id=call_id)
     return Answer("done", _output(answer), charged_usd=charged, call_id=call_id,
                   source=info.get("served_by"))
