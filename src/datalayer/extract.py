@@ -23,6 +23,7 @@ from selectolax.parser import HTMLParser, Node
 
 MAX_KEYS = 30
 MAX_GROUPS = 6
+MIN_MAIN_TEXT = 200
 MAX_VALUE = 1_000
 MAX_QUOTE = 400
 MAX_BLOCKS = 1_000
@@ -581,6 +582,26 @@ def _filters(tree: HTMLParser) -> list[Node]:
     return found
 
 
+def _asks_consent(node: Node | None) -> bool:
+    """Whether it stands in a cookie notice, which on a short page is the longest text."""
+    while node is not None and node.tag != "body":
+        if re.search("cookie|consent", f"{node.attributes.get('id')} "
+                     f"{node.attributes.get('class')}", re.IGNORECASE):
+            return True
+        node = node.parent
+    return False
+
+
+def _main_text(tree: HTMLParser) -> str:
+    """The longest run of paragraphs in one place, such as a biography or a description."""
+    runs: dict[int, list[str]] = {}
+    for p in tree.css("p"):
+        if p.parent is not None and not _asks_consent(p) and (text := _all_text(p)):
+            runs.setdefault(p.parent.mem_id, []).append(text)
+    text = max((" ".join(run) for run in runs.values()), key=len, default="")
+    return text if len(text) >= MIN_MAIN_TEXT else ""
+
+
 def read(html: str, url: str) -> Page:
     """Everything on a page that already looks like data."""
     tree = HTMLParser(html)
@@ -604,6 +625,9 @@ def read(html: str, url: str) -> Page:
     subject = about_it.get("main heading") or about_it.get("page title")
     for key, cell in _subject_data(data, subject, urlsplit(url).path).items():
         about_it.setdefault(key, cell)
+    # A long text is better pointed at than copied word by word, which takes a model minutes.
+    if text := _main_text(tree):
+        about_it.setdefault("main text", Cell(_cut(text, MAX_VALUE), _cut(text, MAX_QUOTE)))
     tables = _tables(tree, base)
     facts = _merged(
         [g for g in tables if g.kind == "facts"] + _definition_lists(tree, base), subject)

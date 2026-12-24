@@ -92,8 +92,8 @@ says `needs_model`. The server logs `data_layer_has_no_model` at each start.
 When the row found is only one entry of a list on that page, the page gives all entries instead.
 
 **The page behind each row.** A list often shows a name and a price, and the rest stands on a page of
-its own. With `"open_rows": true` the address behind each row's name is opened after the lists, and
-fills the columns that are still empty:
+its own. With `"open_rows": true` the address behind each row's name, or behind a "Read more" beside it, is
+opened after the lists, and fills the columns that are still empty:
 
 ```bash
 curl -s localhost:8090/api/v1/datasets -H "$A" -H "$J" -H "Idempotency-Key: $(uuidgen)" -d '{
@@ -107,6 +107,7 @@ curl -s localhost:8090/api/v1/datasets -H "$A" -H "$J" -H "Idempotency-Key: $(uu
   keep their gaps.
 - A page that is not about the row, such as a sign-in page, fills nothing and says `other_page`.
 - What the model finds on the first pages of a site is used for the others, so these go faster.
+- A long text, such as a biography, is cut after 1,000 characters.
 
 **Limits.** 200 pages and 2,000 rows for each dataset, 2 hours, 20 open datasets for each
 product, 2 running at once (`DATA_LAYER_DATASET_RUNS`), one page at a time for each site with a
