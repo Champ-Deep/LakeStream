@@ -23,6 +23,7 @@ async def help_index(request: Request):
         return redirect
     """Help and documentation page."""
     return get_templates().TemplateResponse(
+        request,
         "pages/help/index.html", {"request": request, "active_page": "help"}
     )
 
@@ -34,6 +35,7 @@ async def api_docs_page(request: Request):
         return redirect
     """Full API documentation page."""
     return get_templates().TemplateResponse(
+        request,
         "pages/settings/api_docs.html",
         {"request": request, "active_page": "settings"},
     )
@@ -71,6 +73,7 @@ async def settings_page(request: Request):
 
     cfg = get_settings()
     return get_templates().TemplateResponse(
+        request,
         "pages/settings/index.html",
         {
             "request": request,
@@ -99,6 +102,7 @@ async def account_page(request: Request):
     user = await get_user_by_id(pool, user_id)
 
     return get_templates().TemplateResponse(
+        request,
         "pages/account/index.html",
         {
             "request": request,

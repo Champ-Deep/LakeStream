@@ -14,6 +14,12 @@ async def export_job_to_webhook(job_id: UUID, webhook_url: str) -> bool:
     Returns True if the webhook accepted the payload (status < 400).
     """
     from src.db.pool import get_pool
+    from src.services.change_monitor import is_safe_webhook_url
+
+    if not is_safe_webhook_url(webhook_url):
+        log.warning("webhook_export_refused", job_id=str(job_id), webhook_url=webhook_url)
+        return False
+
     from src.db.queries.scraped_data import get_scraped_data_by_job
 
     pool = await get_pool()

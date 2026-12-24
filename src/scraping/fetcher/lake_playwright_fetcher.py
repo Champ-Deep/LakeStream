@@ -25,7 +25,7 @@ class LakePlaywrightFetcher(BaseFetcher):
     - Reduced browser startup overhead through session reuse
 
     Sessions are stored in Redis with TTL (default 1 hour) using the key format:
-    `playwright_session:{domain}`
+    `playwright_session:{owner}:{domain}`
 
     Cost: $0.003 per request (between HEADLESS_BROWSER $0.002 and HEADLESS_PROXY $0.004)
     """
@@ -68,7 +68,9 @@ class LakePlaywrightFetcher(BaseFetcher):
             redis_client = await self._get_redis_client()
 
             # Try load existing session
-            session_data = await self._load_session(redis_client, domain)
+            session_data = await self._load_session(
+                redis_client, domain, options.session_owner,
+            )
             storage_state = session_data.get("storage_state") if session_data else None
 
             # Launch Playwright browser
@@ -135,6 +137,7 @@ class LakePlaywrightFetcher(BaseFetcher):
                                 if session_data else False
                             ),
                         },
+                        options.session_owner,
                     )
                 finally:
                     if page:

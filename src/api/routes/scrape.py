@@ -141,7 +141,7 @@ async def stream_job_status(job_id: UUID, request: Request) -> StreamingResponse
         es.onmessage = (e) => console.log(JSON.parse(e.data));
 
     Events emitted:
-        - 'status': job status changed (pending/running/completed/failed)
+        - 'status': job status changed (pending/running/completed/failed/cancelled)
         - 'heartbeat': keep-alive ping every 20 s
         - 'done': terminal state reached — caller should close the EventSource
     """
@@ -172,7 +172,7 @@ async def stream_job_status(job_id: UUID, request: Request) -> StreamingResponse
                 "error_message": current.error_message,
                 "pages_scraped": current.pages_scraped,
             })
-            if current.status in ("completed", "failed"):
+            if current.status in ("completed", "failed", "cancelled"):
                 yield _sse_event("done", {"job_id": str(job_id)})
                 return
 
@@ -197,7 +197,7 @@ async def stream_job_status(job_id: UUID, request: Request) -> StreamingResponse
                     yield _sse_event("status", event_data)
 
                     # Close the stream when we hit a terminal state
-                    if event_data.get("status") in ("completed", "failed"):
+                    if event_data.get("status") in ("completed", "failed", "cancelled"):
                         yield _sse_event("done", {"job_id": str(job_id)})
                         break
 
@@ -569,7 +569,7 @@ async def store_session_cookies(request: Request):
 
     Body: {domain: str, cookies: list[dict]}
     """
-    require_org(request)
+    org_id, _, _ = require_org(request)
     body = await request.json()
     domain = body.get("domain", "").strip()
     cookies = body.get("cookies", [])
@@ -579,7 +579,7 @@ async def store_session_cookies(request: Request):
 
     from src.services.session_manager import AuthenticatedSessionManager
 
-    mgr = AuthenticatedSessionManager()
+    mgr = AuthenticatedSessionManager(org_id)
     await mgr.create_session(domain, cookies)
 
     return {

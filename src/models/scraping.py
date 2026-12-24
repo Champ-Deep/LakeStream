@@ -46,6 +46,9 @@ class FetchOptions(BaseModel):
     engine: str | None = None
     region: str | None = None  # Geo-target: "us", "eu", "asia", etc.
     capture_screenshot: bool = False
+    # The organisation whose cookies this fetch may reuse and update. Without one,
+    # the browser starts clean and nothing is kept.
+    session_owner: str | None = None
     # Scripted browser actions, interpreted by the Playwright fetcher (Phase 3).
     # Each item: {"type": "click|scroll|wait|screenshot", "selector"?: str, "ms"?: int}
     actions: list[dict] | None = None

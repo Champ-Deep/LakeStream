@@ -111,7 +111,7 @@ def chain(monkeypatch):
 
     svc = EscalationService(pool=None)
 
-    async def _initial(_domain):
+    async def _initial(_domain: str, _owner: str | None = None):
         return ScrapingTier.PLAYWRIGHT
 
     async def _record(_domain, result, success):

@@ -30,13 +30,14 @@ async def create_discovery_job(
     pool: asyncpg.Pool,
     input: DiscoveryJobInput,
     org_id: str,
+    user_id: str | None = None,
 ) -> DiscoveryJob:
     row = await pool.fetchrow(
         """
         INSERT INTO discovery_jobs
             (id, org_id, query, search_mode, search_pages, results_per_page,
-             data_types, template_id, max_pages_per_domain, status)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+             data_types, template_id, max_pages_per_domain, status, user_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
         RETURNING *
         """,
         uuid4(),
@@ -49,6 +50,7 @@ async def create_discovery_job(
         input.template_id,
         input.max_pages_per_domain,
         DiscoveryStatus.SEARCHING,
+        UUID(user_id) if user_id else None,
     )
     assert row is not None
     return _parse_discovery_job(row)
@@ -193,12 +195,16 @@ async def get_discovery_domains(
 async def get_recently_scraped_domains(
     pool: asyncpg.Pool,
     days: int = 7,
+    *,
+    org_id: UUID,
 ) -> set[str]:
-    """Return domains scraped within the last N days."""
+    """Return the domains an organisation scraped within the last N days."""
     cutoff = datetime.now(UTC) - timedelta(days=days)
     rows = await pool.fetch(
-        "SELECT domain FROM domain_metadata WHERE last_scraped_at >= $1",
+        "SELECT DISTINCT domain FROM scrape_jobs "
+        "WHERE org_id = $2 AND created_at >= $1 AND status <> 'failed'",
         cutoff,
+        org_id,
     )
     return {row["domain"] for row in rows}
 
@@ -210,6 +216,7 @@ async def create_tracked_search(
     pool: asyncpg.Pool,
     input: TrackedSearchInput,
     org_id: str,
+    user_id: str | None = None,
 ) -> TrackedSearch:
     delta = FREQUENCY_DELTAS.get(input.scrape_frequency, timedelta(weeks=1))
     next_run = datetime.now(UTC) + delta
@@ -219,8 +226,8 @@ async def create_tracked_search(
         INSERT INTO tracked_searches
             (id, org_id, query, search_mode, search_pages, results_per_page,
              data_types, template_id, max_pages_per_domain,
-             scrape_frequency, webhook_url, next_run_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+             scrape_frequency, webhook_url, next_run_at, user_id)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
         RETURNING *
         """,
         uuid4(),
@@ -235,6 +242,7 @@ async def create_tracked_search(
         input.scrape_frequency,
         input.webhook_url,
         next_run,
+        UUID(user_id) if user_id else None,
     )
     assert row is not None
     return TrackedSearch(**dict(row))
@@ -244,9 +252,21 @@ async def list_tracked_searches(
     pool: asyncpg.Pool,
     *,
     active_only: bool = True,
+    org_id: UUID | None,
+    user_id: UUID | None = None,
 ) -> list[TrackedSearch]:
-    condition = "WHERE is_active = true" if active_only else ""
-    rows = await pool.fetch(f"SELECT * FROM tracked_searches {condition} ORDER BY created_at DESC")
+    """The searches of one person. ``org_id=None`` lists everyone's, for admins only."""
+    conditions = ["is_active = true"] if active_only else []
+    vals: list[object] = []
+    if org_id is not None:
+        vals.append(org_id)
+        conditions.append(f"org_id = ${len(vals)}")
+        if user_id is not None:
+            vals.append(user_id)
+            conditions.append(f"(user_id = ${len(vals)} OR user_id IS NULL)")
+    where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+    rows = await pool.fetch(
+        f"SELECT * FROM tracked_searches {where} ORDER BY created_at DESC", *vals)
     return [TrackedSearch(**dict(row)) for row in rows]
 
 

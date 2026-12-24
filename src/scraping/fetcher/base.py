@@ -73,6 +73,11 @@ def _checked(fetch: Callable[..., Awaitable[FetchResult]]) -> Callable[..., Awai
     return checked
 
 
+def fetch_session_key(owner: str, domain: str) -> str:
+    """Where the cookies an organisation's fetches collected on a domain are kept."""
+    return f"playwright_session:{owner}:{domain}"
+
+
 class BaseFetcher(abc.ABC):
     """Common interface and shared helpers for all scraping-tier fetchers."""
 
@@ -148,17 +153,22 @@ class BaseFetcher(abc.ABC):
             self._redis_client = redis.from_url(settings.redis_url)
         return self._redis_client
 
-    async def _load_session(self, client: redis.Redis, domain: str) -> dict[str, Any] | None:
+    async def _load_session(
+        self, client: redis.Redis, domain: str, owner: str | None,
+    ) -> dict[str, Any] | None:
         """Load session from Redis.
 
         Args:
             client: Redis client
             domain: Domain to load session for (e.g., "linkedin.com")
+            owner: Organisation the session belongs to
 
         Returns:
             Session data dict with storage_state and metadata, or None if not found
         """
-        key = f"playwright_session:{domain}"
+        if not owner:
+            return None
+        key = fetch_session_key(owner, domain)
         try:
             data = await client.get(key)
             if data:
@@ -178,6 +188,7 @@ class BaseFetcher(abc.ABC):
         domain: str,
         storage_state: dict[str, Any],
         metadata: dict[str, Any],
+        owner: str | None,
     ) -> None:
         """Save session to Redis with TTL.
 
@@ -187,9 +198,12 @@ class BaseFetcher(abc.ABC):
             storage_state: Playwright storage state (cookies, localStorage, etc.)
             metadata: Additional metadata (created_at, last_used_at, request_count,
                 authenticated, and optionally proxy_used)
+            owner: Organisation the session belongs to. Without one, nothing is kept.
         """
+        if not owner:
+            return
         settings = get_settings()
-        key = f"playwright_session:{domain}"
+        key = fetch_session_key(owner, domain)
 
         session_data = {
             "storage_state": storage_state,

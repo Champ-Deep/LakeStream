@@ -7,11 +7,13 @@ Run with:
 """
 
 import json
+import os
 import sys
+from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 
 mcp = MCPServer(
     "LakeStream",
@@ -33,8 +35,69 @@ mcp = MCPServer(
 )
 
 
+# Where the API key check leaves the key's owner for the tools.
+_CALLER = "lakestream_caller"
+
+
+class NotSignedInError(Exception):
+    """A tool that works on somebody's jobs was called without an API key."""
+
+
+@dataclass(frozen=True)
+class Caller:
+    """Whose jobs a tool call works on.
+
+    Over HTTP that is always the owner of the API key. On stdio the program runs
+    on the operator's own machine with the database's address, so the caller is
+    the operator: they see every job, and theirs belong to the default organisation.
+    """
+
+    org_id: UUID
+    user_id: UUID | None
+    operator: bool = False
+
+    @property
+    def user_filter(self) -> UUID | None:
+        return None if self.operator else self.user_id
+
+    def owns(self, record: Any) -> bool:
+        return self.operator or (
+            record.org_id == self.org_id and record.user_id == self.user_id)
+
+
+async def _caller(ctx: Context) -> Caller:
+    request = ctx.request_context.request
+    if request is not None:
+        caller = request.scope.get("state", {}).get(_CALLER)
+        if caller is None:
+            raise NotSignedInError("This tool needs an X-API-Key header.")
+        return caller
+
+    from src.db.pool import get_pool
+
+    pool = await get_pool()
+    org_id = await pool.fetchval("SELECT id FROM organizations WHERE slug = 'default'")
+    if org_id is None:
+        raise NotSignedInError(
+            "There is no default organisation. Start the LakeStream server once first.")
+    return Caller(org_id=org_id, user_id=None, operator=True)
+
+
+def _own_key(ctx: Context) -> dict[str, str]:
+    """The caller's own API key, for a tool that goes through LakeStream's HTTP API."""
+    request = ctx.request_context.request
+    key = (
+        request.headers.get("x-api-key") if request is not None
+        else os.environ.get("LAKESTREAM_API_KEY"))
+    if not key:
+        raise NotSignedInError(
+            "This tool needs an API key: the X-API-Key header, or LAKESTREAM_API_KEY on stdio.")
+    return {"X-API-Key": key}
+
+
 @mcp.tool()
 async def submit_scrape_job(
+    ctx: Context,
     domain: str,
     data_types: list[str] | None = None,
     tier: str | None = None,
@@ -85,7 +148,8 @@ async def submit_scrape_job(
     )
 
     pool = await get_pool()
-    job = await create_job(pool, input_model, org_id=None)
+    caller = await _caller(ctx)
+    job = await create_job(pool, input_model, org_id=caller.org_id, user_id=caller.user_id)
 
     # Enqueue to arq
     from arq.connections import RedisSettings
@@ -119,10 +183,10 @@ async def submit_scrape_job(
 
 
 @mcp.tool()
-async def get_job_status(job_id: str) -> str:
+async def get_job_status(ctx: Context, job_id: str) -> str:
     """Check the status of a scrape job.
 
-    Poll this until status is 'completed' or 'failed'.
+    Poll this until status is 'completed', 'failed' or 'cancelled'.
 
     Args:
         job_id: The UUID of the scrape job (from submit_scrape_job)
@@ -134,7 +198,7 @@ async def get_job_status(job_id: str) -> str:
     pool = await get_pool()
     job = await get_job(pool, UUID(job_id))
 
-    if job is None:
+    if job is None or not (await _caller(ctx)).owns(job):
         return json.dumps({"error": "Job not found"})
 
     data_count = await count_scraped_data_by_job(pool, job.id)
@@ -158,6 +222,7 @@ async def get_job_status(job_id: str) -> str:
 
 @mcp.tool()
 async def get_scrape_results(
+    ctx: Context,
     job_id: str,
     data_type: str | None = None,
     limit: int = 50,
@@ -171,9 +236,13 @@ async def get_scrape_results(
         limit: Maximum records to return (default 50, max 200)
     """
     from src.db.pool import get_pool
+    from src.db.queries.jobs import get_job
     from src.db.queries.scraped_data import get_scraped_data_by_job
 
     pool = await get_pool()
+    job = await get_job(pool, UUID(job_id))
+    if job is None or not (await _caller(ctx)).owns(job):
+        return json.dumps({"error": "Job not found"})
     data = await get_scraped_data_by_job(pool, UUID(job_id))
 
     if not data:
@@ -200,6 +269,7 @@ async def get_scrape_results(
 
 @mcp.tool()
 async def discover_and_scrape(
+    ctx: Context,
     query: str,
     data_types: list[str] | None = None,
     search_pages: int = 3,
@@ -231,7 +301,12 @@ async def discover_and_scrape(
     )
 
     pool = await get_pool()
-    disc_job = await create_discovery_job(pool, input_model, org_id=None)
+    caller = await _caller(ctx)
+    disc_job = await create_discovery_job(
+        pool, input_model,
+        org_id=str(caller.org_id),
+        user_id=str(caller.user_id) if caller.user_id else None,
+    )
 
     from arq.connections import RedisSettings
     from arq.connections import create_pool as create_arq_pool
@@ -252,7 +327,7 @@ async def discover_and_scrape(
 
 
 @mcp.tool()
-async def get_discovery_status(discovery_id: str) -> str:
+async def get_discovery_status(ctx: Context, discovery_id: str) -> str:
     """Check the status of a search-and-scrape discovery job.
 
     Args:
@@ -265,7 +340,7 @@ async def get_discovery_status(discovery_id: str) -> str:
     pool = await get_pool()
     disc_job = await get_discovery_job(pool, UUID(discovery_id))
 
-    if disc_job is None:
+    if disc_job is None or not (await _caller(ctx)).owns(disc_job):
         return json.dumps({"error": "Discovery job not found"})
 
     domains = await get_discovery_domains(pool, UUID(discovery_id))
@@ -304,8 +379,8 @@ async def get_discovery_status(discovery_id: str) -> str:
 
 
 @mcp.tool()
-async def list_scraped_domains(limit: int = 20) -> str:
-    """List domains that have been previously scraped with stats.
+async def list_scraped_domains(ctx: Context, limit: int = 20) -> str:
+    """List the domains you have scraped before, with stats.
 
     Args:
         limit: Number of domains to return (default 20, max 100)
@@ -314,7 +389,8 @@ async def list_scraped_domains(limit: int = 20) -> str:
     from src.db.queries.domains import list_domains
 
     pool = await get_pool()
-    domains = await list_domains(pool, limit=min(limit, 100))
+    caller = await _caller(ctx)
+    domains = await list_domains(pool, limit=min(limit, 100), user_id=caller.user_filter)
 
     records = [
         {
@@ -727,6 +803,7 @@ async def extract_pdf_content(url: str) -> str:
 
 @mcp.tool()
 async def scrape_linkedin_search(
+    ctx: Context,
     search_url: str,
     max_pages: int = 5,
 ) -> str:
@@ -746,6 +823,7 @@ async def scrape_linkedin_search(
     """
     from src.config.settings import get_settings
 
+    headers = _own_key(ctx)
     settings = get_settings()
 
     try:
@@ -754,6 +832,7 @@ async def scrape_linkedin_search(
         async with httpx.AsyncClient(base_url=settings.base_url, timeout=30) as client:
             resp = await client.post(
                 "/api/scrape/linkedin",
+                headers=headers,
                 json={
                     "search_url": search_url,
                     "max_pages": min(max_pages, 20),
@@ -767,6 +846,7 @@ async def scrape_linkedin_search(
 
 @mcp.tool()
 async def scrape_apollo_search(
+    ctx: Context,
     search_url: str,
     max_pages: int = 10,
 ) -> str:
@@ -785,6 +865,7 @@ async def scrape_apollo_search(
     """
     from src.config.settings import get_settings
 
+    headers = _own_key(ctx)
     settings = get_settings()
 
     try:
@@ -793,6 +874,7 @@ async def scrape_apollo_search(
         async with httpx.AsyncClient(base_url=settings.base_url, timeout=30) as client:
             resp = await client.post(
                 "/api/scrape/apollo",
+                headers=headers,
                 json={
                     "search_url": search_url,
                     "max_pages": min(max_pages, 30),
@@ -827,7 +909,8 @@ def main():
         if settings.mcp_require_api_key:
             app = _ApiKeyGate(app)
         else:
-            print("WARNING: MCP_REQUIRE_API_KEY=false — the MCP HTTP endpoint is unauthenticated.")
+            print("WARNING: MCP_REQUIRE_API_KEY=false: the MCP HTTP endpoint is unauthenticated "
+                  "and tools that work on jobs refuse every call.")
         uvicorn.run(app, host=settings.mcp_http_host, port=port)
     else:
         mcp.run(transport="stdio")
@@ -851,7 +934,9 @@ class _ApiKeyGate:
 
         headers = {k.decode().lower(): v.decode() for k, v in scope.get("headers", [])}
         api_key = headers.get("x-api-key", "")
-        if api_key and await self._key_valid(api_key):
+        caller = await self._key_owner(api_key) if api_key else None
+        if caller:
+            scope = {**scope, "state": {**scope.get("state", {}), _CALLER: caller}}
             await self.app(scope, receive, send)
             return
 
@@ -864,7 +949,7 @@ class _ApiKeyGate:
         await send({"type": "http.response.body", "body": body})
 
     @staticmethod
-    async def _key_valid(api_key: str) -> bool:
+    async def _key_owner(api_key: str) -> Caller | None:
         import hashlib
 
         from src.db.pool import get_pool
@@ -873,9 +958,10 @@ class _ApiKeyGate:
         try:
             pool = await get_pool()
             key_hash = hashlib.sha256(api_key.encode()).hexdigest()
-            return await get_api_key_by_hash(pool, key_hash) is not None
+            record = await get_api_key_by_hash(pool, key_hash)
         except Exception:
-            return False
+            return None
+        return Caller(org_id=record["org_id"], user_id=record["user_id"]) if record else None
 
 
 if __name__ == "__main__":

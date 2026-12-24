@@ -4,7 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from src.api.middleware.auth import get_current_user
+from src.api.middleware.auth import authorize_resource, get_current_user
 from src.db.pool import get_pool
 from src.db.queries import discovery as disc_queries
 from src.db.queries import jobs as job_queries
@@ -18,6 +18,17 @@ from src.models.discovery import (
 )
 
 router = APIRouter(prefix="/discover", tags=["discover"])
+
+
+def _authorize(resource, user: dict) -> None:
+    """404 unless the caller owns this search or schedule."""
+    authorize_resource(
+        resource_org_id=resource.org_id,
+        resource_user_id=resource.user_id,
+        caller_org_id=user["org_id"],
+        caller_user_id=user.get("user_id"),
+        caller_is_admin=user.get("is_admin", False),
+    )
 
 
 @router.post("/search", status_code=202, response_model=DiscoverSearchResponse)
@@ -37,7 +48,7 @@ async def discover_search(
     pool = await get_pool()
     org_id = user["org_id"]
 
-    disc_job = await disc_queries.create_discovery_job(pool, input, org_id)
+    disc_job = await disc_queries.create_discovery_job(pool, input, org_id, user.get("user_id"))
 
     # Enqueue the discovery job via arq
     try:
@@ -74,7 +85,8 @@ async def discover_status(
 
     disc_job = await disc_queries.get_discovery_job(pool, discovery_id)
     if disc_job is None:
-        raise HTTPException(status_code=404, detail="Discovery job not found")
+        raise HTTPException(status_code=404, detail="Not found")
+    _authorize(disc_job, user)
 
     # Load child domain entries with their scrape job status
     domains = await disc_queries.get_discovery_domains(pool, discovery_id)
@@ -144,7 +156,7 @@ async def create_tracked_search(
     pool = await get_pool()
     org_id = user["org_id"]
 
-    tracked = await disc_queries.create_tracked_search(pool, input, org_id)
+    tracked = await disc_queries.create_tracked_search(pool, input, org_id, user.get("user_id"))
 
     return TrackedSearchResponse(
         tracked_search_id=tracked.id,
@@ -159,9 +171,14 @@ async def create_tracked_search(
 async def list_tracked_searches(
     user: dict = Depends(get_current_user),
 ) -> list[TrackedSearchResponse]:
-    """List all tracked searches."""
+    """List the caller's tracked searches (an admin sees everyone's)."""
     pool = await get_pool()
-    searches = await disc_queries.list_tracked_searches(pool)
+    is_admin = user.get("is_admin", False)
+    searches = await disc_queries.list_tracked_searches(
+        pool,
+        org_id=None if is_admin else UUID(user["org_id"]),
+        user_id=UUID(user["user_id"]) if user.get("user_id") else None,
+    )
 
     return [
         TrackedSearchResponse(
@@ -185,7 +202,8 @@ async def delete_tracked_search(
 
     tracked = await disc_queries.get_tracked_search(pool, tracked_search_id)
     if tracked is None:
-        raise HTTPException(status_code=404, detail="Tracked search not found")
+        raise HTTPException(status_code=404, detail="Not found")
+    _authorize(tracked, user)
 
     await disc_queries.delete_tracked_search(pool, tracked_search_id)
     return {"success": True}

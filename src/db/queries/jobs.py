@@ -9,13 +9,11 @@ from src.models.job import JobStatus, ScrapeJob, ScrapeJobInput
 async def create_job(
     pool: asyncpg.Pool,
     input: ScrapeJobInput,
-    org_id: UUID | None = None,
+    *,
+    org_id: UUID,
     user_id: UUID | None = None,
 ) -> ScrapeJob:
-    # Fall back to "Default Organization" for unauthenticated dashboard scrapes
-    if org_id is None:
-        org_id = await pool.fetchval("SELECT id FROM organizations WHERE slug = 'default'")
-
+    """Create a job that belongs to an organisation, and to a user when one asked for it."""
     try:
         row = await pool.fetchrow(
             """
@@ -92,7 +90,10 @@ async def update_job_status(
             vals.append(value)
             idx += 1
 
-    query = f"UPDATE scrape_jobs SET {', '.join(sets)} WHERE id = $1"
+    # A cancelled job stays cancelled, also when a worker picks it up or ends it later.
+    query = (
+        f"UPDATE scrape_jobs SET {', '.join(sets)} WHERE id = $1 AND status <> 'cancelled'"
+    )
     await pool.execute(query, *vals)
 
 

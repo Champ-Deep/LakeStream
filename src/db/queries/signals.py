@@ -1,15 +1,21 @@
 """Database queries for signals and signal executions."""
 
+import json
 from typing import Any
 from uuid import UUID
 
-from asyncpg import Pool
+from asyncpg import Pool, Record
 
 from src.models.signals import Signal, SignalExecution, SignalType
 
 # ============================================================================
 # Signal Type Queries
 # ============================================================================
+
+
+def _signal_type(row: Record) -> SignalType:
+    # asyncpg gives a JSONB column as text.
+    return SignalType(**{**row, "config_schema": json.loads(row["config_schema"])})
 
 
 async def get_signal_types(pool: Pool, category: str | None = None) -> list[SignalType]:
@@ -21,14 +27,14 @@ async def get_signal_types(pool: Pool, category: str | None = None) -> list[Sign
         query = "SELECT * FROM signal_types WHERE enabled = TRUE ORDER BY category, name"
         rows = await pool.fetch(query)
 
-    return [SignalType(**dict(row)) for row in rows]
+    return [_signal_type(row) for row in rows]
 
 
 async def get_signal_type(pool: Pool, type_id: str) -> SignalType | None:
     """Get a signal type by ID."""
     query = "SELECT * FROM signal_types WHERE id = $1"
     row = await pool.fetchrow(query, type_id)
-    return SignalType(**dict(row)) if row else None
+    return _signal_type(row) if row else None
 
 
 # ============================================================================

@@ -105,7 +105,9 @@ class LakePlaywrightProxyFetcher(BaseFetcher):
         for i, proxy_config in enumerate(proxy_configs):
             try:
                 redis_client = await self._get_redis_client()
-                session_data = await self._load_session(redis_client, domain)
+                session_data = await self._load_session(
+                    redis_client, domain, options.session_owner,
+                )
                 storage_state = (
                     session_data.get("storage_state") if session_data else None
                 )
@@ -187,6 +189,7 @@ class LakePlaywrightProxyFetcher(BaseFetcher):
                                 ),
                                 "proxy_used": used_proxy_url,
                             },
+                            options.session_owner,
                         )
                     finally:
                         if page:

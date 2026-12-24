@@ -442,12 +442,12 @@ class TestTrackedDeleteAuth:
             assert kwargs["org_id"] is not None
             assert str(kwargs["org_id"]) == self.ORG
 
-    def test_admin_delete_skips_org_scope(self):
+    def test_admin_delete_takes_its_own_first_then_any(self):
         with (
             patch(
                 "src.db.queries.tracked_domains.remove_tracked_domain",
                 new_callable=AsyncMock,
-                return_value=True,
+                side_effect=[False, True],
             ) as mock_remove,
             patch("src.db.pool.get_pool", new_callable=AsyncMock),
         ):
@@ -458,4 +458,5 @@ class TestTrackedDeleteAuth:
             client = TestClient(app)
             r = client.delete("/api/tracked/example.com")
             assert r.status_code == 200
-            assert mock_remove.call_args.kwargs["org_id"] is None
+            scopes = [str(call.kwargs.get("org_id")) for call in mock_remove.call_args_list]
+            assert scopes == [self.ORG, "None"]

@@ -10,12 +10,23 @@ from src.api.routes.web._shared import (
     _auth_org_id,
     _auth_user_id,
     _get_user_filter,
+    _owns_job,
     _require_login,
     get_templates,
 )
 
 logger = structlog.get_logger()
 router = APIRouter(tags=["web"])
+
+
+def _not_found(request: Request, job_id: UUID):
+    """The same answer for a job that does not exist and one of somebody else."""
+    return get_templates().TemplateResponse(
+        request,
+        "pages/jobs/not_found.html",
+        {"request": request, "active_page": "jobs", "job_id": job_id},
+        status_code=404,
+    )
 
 
 @router.get("/jobs", response_class=HTMLResponse)
@@ -34,6 +45,7 @@ async def jobs_list(request: Request, status: str | None = None, q: str | None =
     jobs = await list_jobs(pool, status=status, domain=domain_filter, user_id=user_filter, limit=50)
 
     return get_templates().TemplateResponse(
+        request,
         "pages/jobs/list.html",
         {"request": request, "active_page": "jobs", "jobs": jobs, "filter_status": status, "filter_q": q},
     )
@@ -55,6 +67,7 @@ async def bulk_upload_form(request: Request):
         return redirect
 
     return get_templates().TemplateResponse(
+        request,
         "pages/jobs/bulk.html",
         {
             "request": request,
@@ -87,6 +100,7 @@ async def bulk_upload_preview(request: Request):
 
     if not csv_file or not hasattr(csv_file, "read"):
         return get_templates().TemplateResponse(
+            request,
             "pages/jobs/bulk.html",
             {
                 "request": request,
@@ -102,6 +116,7 @@ async def bulk_upload_preview(request: Request):
 
     if result.error and not result.valid:
         return get_templates().TemplateResponse(
+            request,
             "pages/jobs/bulk.html",
             {
                 "request": request,
@@ -115,13 +130,14 @@ async def bulk_upload_preview(request: Request):
     # Check for domains already queued
     pool = await get_pool()
     already_queued = await check_already_queued(
-        pool, [u.domain for u in result.valid]
+        pool, [u.domain for u in result.valid], org_id=UUID(_auth_org_id(request)),
     )
     if already_queued:
         result.already_queued = list(already_queued)
         result.valid = [u for u in result.valid if u.domain not in already_queued]
 
     return get_templates().TemplateResponse(
+        request,
         "pages/jobs/bulk.html",
         {
             "request": request,
@@ -154,6 +170,7 @@ async def bulk_upload_start(request: Request):
 
     if not domains:
         return get_templates().TemplateResponse(
+            request,
             "pages/jobs/bulk.html",
             {
                 "request": request,
@@ -168,23 +185,17 @@ async def bulk_upload_start(request: Request):
     org_id = UUID(_auth_org_id(request))
     user_id = UUID(_auth_user_id(request))
 
-    # Override stagger delay if user chose a different value
-    import src.services.bulk_upload as bulk_mod
-    original_stagger = bulk_mod.STAGGER_DELAY_SECONDS
-    bulk_mod.STAGGER_DELAY_SECONDS = stagger_seconds
-
-    try:
-        results = await enqueue_bulk_jobs(
-            pool,
-            domains,
-            org_id=org_id,
-            user_id=user_id,
-            max_pages=max_pages,
-        )
-    finally:
-        bulk_mod.STAGGER_DELAY_SECONDS = original_stagger
+    results = await enqueue_bulk_jobs(
+        pool,
+        domains,
+        org_id=org_id,
+        user_id=user_id,
+        max_pages=max_pages,
+        stagger_seconds=stagger_seconds,
+    )
 
     return get_templates().TemplateResponse(
+        request,
         "pages/jobs/bulk.html",
         {
             "request": request,
@@ -210,21 +221,8 @@ async def job_status_page(request: Request, job_id: UUID):
     pool = await get_pool()
     job = await get_job(pool, job_id)
 
-    if not job:
-        return get_templates().TemplateResponse(
-            "pages/jobs/not_found.html",
-            {"request": request, "active_page": "jobs", "job_id": job_id},
-            status_code=404,
-        )
-
-    # Non-admin can only see their own jobs
-    user_filter = _get_user_filter(request)
-    if user_filter and job.user_id != user_filter:
-        return get_templates().TemplateResponse(
-            "pages/jobs/not_found.html",
-            {"request": request, "active_page": "jobs", "job_id": job_id},
-            status_code=404,
-        )
+    if not job or not _owns_job(request, job):
+        return _not_found(request, job_id)
 
     data_count = await count_scraped_data_by_job(pool, job_id)
 
@@ -236,6 +234,7 @@ async def job_status_page(request: Request, job_id: UUID):
         elapsed_ms = int((now - created).total_seconds() * 1000)
 
     return get_templates().TemplateResponse(
+        request,
         "pages/jobs/status.html",
         {"request": request, "active_page": "jobs", "job": job, "data_count": data_count, "elapsed_ms": elapsed_ms},
     )
@@ -253,6 +252,8 @@ async def job_status_partial(request: Request, job_id: UUID):
 
     pool = await get_pool()
     job = await get_job(pool, job_id)
+    if job and not _owns_job(request, job):
+        job = None
     data_count = await count_scraped_data_by_job(pool, job_id) if job else 0
 
     # Compute live elapsed time for running jobs so the template can display it
@@ -264,6 +265,7 @@ async def job_status_partial(request: Request, job_id: UUID):
         elapsed_ms = int((now - created).total_seconds() * 1000)
 
     return get_templates().TemplateResponse(
+        request,
         "partials/job_status.html",
         {"request": request, "job": job, "data_count": data_count, "elapsed_ms": elapsed_ms},
     )
@@ -289,21 +291,8 @@ async def job_graph_partial(request: Request, job_id: UUID):
 
     pool = await get_pool()
     job = await get_job(pool, job_id)
-    if not job:
-        return get_templates().TemplateResponse(
-            "pages/jobs/not_found.html",
-            {"request": request, "active_page": "jobs", "job_id": job_id},
-            status_code=404,
-        )
-
-    # Non-admin can only see their own jobs.
-    user_filter = _get_user_filter(request)
-    if user_filter and job.user_id != user_filter:
-        return get_templates().TemplateResponse(
-            "pages/jobs/not_found.html",
-            {"request": request, "active_page": "jobs", "job_id": job_id},
-            status_code=404,
-        )
+    if not job or not _owns_job(request, job):
+        return _not_found(request, job_id)
 
     urls = await get_scraped_urls_by_job(pool, job_id)
 
@@ -329,6 +318,7 @@ async def job_graph_partial(request: Request, job_id: UUID):
         }
 
     return get_templates().TemplateResponse(
+        request,
         "partials/job_graph.html",
         {
             "request": request,
@@ -344,10 +334,8 @@ async def job_graph_partial(request: Request, job_id: UUID):
 async def cancel_job(request: Request, job_id: UUID):
     """Cancel a pending or running job (web UI action).
 
-    Always returns a 302 redirect back to the job page, even if the DB update
-    fails (e.g., a trigger side-effect errored). The UPDATE is idempotent and
-    the cooperative-cancel check in ContentWorker will exit the worker on the
-    next URL iteration.
+    The worker checks for this between two pages and stops there. Cancelling a
+    job that has already ended changes nothing and shows the job as it is.
     """
     redirect = _require_login(request)
     if redirect:
@@ -355,12 +343,13 @@ async def cancel_job(request: Request, job_id: UUID):
 
     from src.db.pool import get_pool
     from src.db.queries.jobs import cancel_job as do_cancel
+    from src.db.queries.jobs import get_job
 
     pool = await get_pool()
-    try:
-        await do_cancel(pool, job_id)
-    except Exception as e:
-        logger.error("cancel_job_failed", job_id=str(job_id), error=str(e))
+    job = await get_job(pool, job_id)
+    if not job or not _owns_job(request, job):
+        return _not_found(request, job_id)
+    await do_cancel(pool, job_id)
 
     url = f"/jobs/{job_id}"
     if request.headers.get("HX-Request"):
@@ -383,16 +372,15 @@ async def retry_job(request: Request, job_id: UUID):
     pool = await get_pool()
     original = await get_job(pool, job_id)
 
-    if not original:
-        return RedirectResponse(url="/jobs", status_code=302)
+    if not original or not _owns_job(request, original):
+        return _not_found(request, job_id)
 
     # Create new job with same parameters
     job_input = ScrapeJobInput(domain=original.domain, template_id=original.template_id)
-    org_id = original.org_id
-    user_id_str = _auth_user_id(request)
-    user_id = UUID(user_id_str) if user_id_str else original.user_id
-
-    new_job = await create_job(pool, job_input, org_id=org_id, user_id=user_id)
+    # The new job belongs to whoever asked for it, also when an admin retries another's.
+    new_job = await create_job(
+        pool, job_input, org_id=UUID(_auth_org_id(request)), user_id=UUID(_auth_user_id(request)),
+    )
 
     # Enqueue to arq worker. If the enqueue fails (Redis blip, etc.) we
     # roll the row forward to FAILED so the user sees the error instead

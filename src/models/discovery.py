@@ -46,6 +46,7 @@ class TrackedSearchInput(BaseModel):
 class DiscoveryJob(BaseModel):
     id: UUID
     org_id: UUID
+    user_id: UUID | None = None
     query: str
     search_mode: str
     search_pages: int
@@ -80,6 +81,7 @@ class DiscoveryJobDomain(BaseModel):
 class TrackedSearch(BaseModel):
     id: UUID
     org_id: UUID
+    user_id: UUID | None = None
     query: str
     search_mode: str
     search_pages: int

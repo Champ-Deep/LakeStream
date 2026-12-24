@@ -35,7 +35,9 @@ router = APIRouter(prefix="/signals", tags=["signals"])
 
 
 @router.get("/types", response_model=list[SignalType])
-async def list_signal_types(category: str | None = None):
+async def list_signal_types(
+    category: str | None = None, _user: dict = Depends(get_current_user),
+):
     """List available signal types."""
     pool = await get_pool()
     return await get_signal_types(pool, category)

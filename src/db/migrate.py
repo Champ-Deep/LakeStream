@@ -84,7 +84,7 @@ async def _backfill_renamed_migration_bookkeeping(pool: asyncpg.Pool) -> None:
 
 async def run_migrations() -> None:
     database_url = get_db_url()
-    pool = await asyncpg.create_pool(database_url, min_size=1, max_size=3, command_timeout=30)
+    pool = await asyncpg.create_pool(database_url, min_size=1, max_size=3, command_timeout=600)
     assert pool is not None
 
     await pool.execute("""

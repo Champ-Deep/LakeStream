@@ -11,7 +11,7 @@ if [ "$SERVICE_MODE" = "adapter" ]; then
 fi
 
 echo "=== Running database migrations ==="
-timeout 30 python -m src.db.migrate || echo "WARNING: Migrations failed or timed out, continuing anyway..."
+timeout 660 python -m src.db.migrate || echo "WARNING: Migrations failed or timed out, continuing anyway..."
 
 if [ "$SERVICE_MODE" = "worker" ]; then
     echo "=== Starting ARQ worker ==="

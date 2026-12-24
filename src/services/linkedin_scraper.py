@@ -155,8 +155,8 @@ def _split_name(full_name: str) -> dict[str, str]:
 class LinkedInScraper:
     """Server-side LinkedIn Sales Navigator scraper."""
 
-    def __init__(self) -> None:
-        self._session_mgr = AuthenticatedSessionManager()
+    def __init__(self, org_id: str) -> None:
+        self._session_mgr = AuthenticatedSessionManager(org_id)
 
     async def scrape_search_results(
         self,
@@ -181,7 +181,7 @@ class LinkedInScraper:
         # Set up session if cookies provided
         if cookies:
             await self._session_mgr.create_session(DOMAIN, cookies)
-        elif settings.linkedin_session_cookies:
+        elif settings.linkedin_session_cookies and not await self._session_mgr.get_session(DOMAIN):
             import json
             try:
                 parsed_cookies = json.loads(settings.linkedin_session_cookies)
