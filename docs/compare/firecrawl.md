@@ -21,13 +21,13 @@ with LakeStream.
 | You ask with | A sentence, or columns and addresses | An address, and the format you want |
 | You get | A table with rows from all pages | One result for each page: Markdown, HTML, or JSON with a model connected |
 | Source of a value | The words around it and the page, for every value | The page's address and its Markdown |
-| The same pages again on a schedule | Yes, with new, changed and gone rows | Monitoring is part of Firecrawl Cloud |
+| The same pages again on a schedule | Yes, with new, changed and gone rows | Not named in its self-hosting pages |
 | Screens | A web app to ask, check and download | An API. The dashboard is part of Firecrawl Cloud |
 | Pages that refuse a normal browser | Two stronger browsers are included | Its stronger engine, Fire-engine, is not included |
 | Keys for the API | On from the start, one for each product | Off in the default setup; it needs a database design of its own |
 | A language model | Required for most tables | Only for extraction |
 | What runs | One service and Postgres, plus the model. The web app adds itself, a worker and Redis | API, browser service, Redis, RabbitMQ and Postgres |
-| Easiest start | The three steps in the [README](../../README.md#start-it), with a model file to download | One command on your own machine with Firecrawl Local. It sends pages it cannot load to Firecrawl Cloud unless you set `FIRECRAWL_CLOUD=off` |
+| Easiest start | The three steps in the [README](../../README.md#start-it), with a model file to download | [Firecrawl Local](https://docs.firecrawl.dev/quickstarts/firecrawl-local), one program for your own machine that is built with Rust. Searches, and pages it cannot load, go to Firecrawl Cloud unless you set `FIRECRAWL_CLOUD=off` |
 | Libraries | None. A REST API and MCP | Python, Node and others, and MCP |
 | Hosted version | No | Yes, Firecrawl Cloud |
 | Licence | MIT | AGPL-3.0, with MIT libraries |
