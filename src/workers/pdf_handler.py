@@ -47,6 +47,7 @@ def build_document_record(
         tables=result.tables,
         word_count=result.word_count,
         text_content=markdown,
+        complete=result.complete,
     )
 
     return {

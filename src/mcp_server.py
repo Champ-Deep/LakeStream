@@ -713,6 +713,7 @@ async def extract_pdf_content(url: str) -> str:
                 "word_count": result.word_count,
                 "page_count": result.page_count,
                 "table_count": len(result.tables),
+                "complete": result.complete,
                 "metadata": result.metadata,
                 "success": True,
             })

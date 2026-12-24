@@ -33,6 +33,7 @@ def _result_payload(result, source: str) -> dict:
         "page_count": result.page_count,
         "table_count": len(result.tables),
         "content_hash": result.content_hash,
+        "complete": result.complete,
     }
 
 

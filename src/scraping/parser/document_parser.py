@@ -12,12 +12,12 @@ magic bytes) — no python-magic system dependency.
 
 from __future__ import annotations
 
-import io
 from dataclasses import dataclass, field
 
 import structlog
 
-from src.scraping.parser.markdown import content_hash, html_to_markdown
+from src.scraping.parser.document_reader import read_aside
+from src.scraping.parser.markdown import content_hash
 from src.scraping.parser.pdf_parser import MAX_PDF_BYTES, parse_pdf, pdf_to_markdown
 
 log = structlog.get_logger()
@@ -39,6 +39,7 @@ class DocumentParseResult:
     word_count: int = 0
     page_count: int | None = None
     content_hash: str = ""
+    complete: bool = True  # False when a limit or a damaged file cut it short
 
 
 def detect_document_type(
@@ -97,23 +98,21 @@ def _decode(content: bytes) -> str:
     return content.decode("utf-8", errors="replace")
 
 
-def _parse_docx(content: bytes) -> DocumentParseResult:
-    """DOCX → HTML via mammoth → markdown. Falls back with a clear error if absent."""
-    try:
-        import mammoth
-    except ImportError as e:
-        raise ValueError("DOCX parsing unavailable — the 'mammoth' package is not installed") from e
-
-    conv = mammoth.convert_to_html(io.BytesIO(content))
-    html = conv.value or ""
-    markdown = html_to_markdown(html, find_main=False)
-    text = html_to_markdown(html, find_main=False, strip_images=True)
+def _parse_aside(kind: str, content: bytes) -> DocumentParseResult:
+    """DOCX or HTML, read by `document_reader.py`."""
+    parts, complete = read_aside(kind, content)
+    if not parts:
+        raise ValueError(f"The {kind} document is damaged or too large to read")
+    read: dict = {}
+    for part in parts:
+        read.update(part)
     return DocumentParseResult(
-        source_type="docx",
-        markdown=markdown,
-        text=text,
-        metadata={"messages": [str(m) for m in conv.messages[:10]]},
-        word_count=len(text.split()),
+        source_type=kind,
+        markdown=read.get("markdown", read["text"]),
+        text=read["text"],
+        metadata=read.get("metadata", {}),
+        word_count=len(read["text"].split()),
+        complete=complete,
     )
 
 
@@ -145,18 +144,12 @@ def parse_document(
             metadata=pdf.metadata,
             word_count=pdf.word_count,
             page_count=pdf.page_count,
+            complete=pdf.complete,
         )
     elif kind == "docx":
-        result = _parse_docx(content)
+        result = _parse_aside(kind, content)
     elif kind == "html":
-        html = _decode(content)
-        markdown = html_to_markdown(html)
-        result = DocumentParseResult(
-            source_type="html",
-            markdown=markdown,
-            text=markdown,
-            word_count=len(markdown.split()),
-        )
+        result = _parse_aside(kind, _decode(content).encode("utf-8", "replace"))
     elif kind in _TEXT_TYPES:
         text = _decode(content)
         result = DocumentParseResult(

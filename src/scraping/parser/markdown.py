@@ -127,10 +127,7 @@ def html_to_markdown(
     except Exception as e:  # pragma: no cover - defensive, mirrors prior behavior
         log.warning("html_to_markdown_failed", error=str(e))
         try:
-            tree = HTMLParser(html)
-            for tag in tree.css("script, style, noscript"):
-                tag.decompose()
-            return _truncate(tree.text(separator="\n", strip=True), max_chars, marker=False)
+            return _truncate(plain_text(html), max_chars, marker=False)
         except Exception:
             return _truncate(html, max_chars, marker=False)
 
@@ -148,6 +145,11 @@ async def markdown_of(html: str) -> str:
     if code == 0:
         return markdown
     log.warning("page_given_as_plain_text", chars=len(html), code=code)
+    return plain_text(html)
+
+
+def plain_text(html: str) -> str:
+    """The text of a page without its layout, which is quick for any size."""
     tree = HTMLParser(html)
     for unseen in tree.css("script, style, noscript"):
         unseen.decompose()
