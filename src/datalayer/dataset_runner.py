@@ -139,7 +139,8 @@ class _Run:
         self.dataset = dataset
         self.id: UUID = dataset["id"]
         self.job = mapping.Job(
-            dataset["task"], dataset["columns"], dataset["one_row_per_page"])
+            dataset["task"], dataset["columns"], dataset["one_row_per_page"],
+            dataset["open_rows"])
         self.limit: str | None = dataset["limit_reached"]
         self.sites: dict[str, asyncio.Lock] = {}
         self.leads_to: dict[int, str] = {}  # the page behind a row that is not stored yet

@@ -323,3 +323,22 @@ async def test_a_stated_address_needs_no_model(monkeypatch):
     job = mapping.Job("Packages", [{"name": "Repository", "description": ""}], False)
     row = await mapping.more_of(job, "s", "Pack", ["Repository"], page, "Pack")
     assert row["Repository"].value == "https://git.example/x/y"
+
+
+async def test_a_list_with_few_of_the_columns_is_found_by_its_names(monkeypatch):
+    page = read(cards("Ada", "Grace", "Alan"), LIST)
+    keys = page.groups[0].keys
+    name, role = (next(i for i, k in enumerate(keys) if k.endswith(e)) for e in (".name", ".role"))
+    answers = [{"part": -1, "columns": {}}, {"part": 0, "columns": {"Name": name}},
+               {"part": 0, "columns": {"Name": -1, "Role": role, "Email": -1, "Office": -1}}]
+
+    async def ask(system, user, shape, size):
+        return answers.pop(0)
+
+    monkeypatch.setattr(mapping.model, "ask", ask)
+    monkeypatch.setattr(mapping.model, "configured", lambda: True)
+    job = mapping.Job("People", [{"name": n, "description": ""} for n in (
+        "Name", "Role", "Email", "Office")], False, open_rows=True)
+    rows, _ = await mapping.rows_of(job, "s", page, "")
+    assert not answers and [{n: c.value for n, c in r.items()} for r in rows] == [
+        {"Name": n, "Role": f"Role of {n}"} for n in ("Ada", "Grace", "Alan")]

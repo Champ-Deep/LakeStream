@@ -44,6 +44,7 @@ class Job:
     task: str
     columns: list[dict[str, str]]
     one_row_per_page: bool
+    open_rows: bool = False  # what the list leaves out is read from the page behind each row
     # What worked, for each site: the kind of part, and the key of each column.
     known: dict[str, tuple[str, dict[str, str]]] = field(default_factory=dict)
     # Sites with a page that lists many things, although the task says one for each page.
@@ -338,7 +339,8 @@ def _is_pieces(group: Group, page: Page) -> bool:
                for entries in [[{c.value for c in r.values()} for r in other.rows]])
 
 
-async def _choose(job: Job, names: list[str], groups: list[Group]) -> tuple[int, dict[str, str]]:
+async def _choose(job: Job, names: list[str], groups: list[Group],
+                  sure: bool = False) -> tuple[int, dict[str, str]]:
     """Which part of the page holds the rows, and which of its keys is which column."""
     lines, keys = [], []
     for g, group in enumerate(groups):
@@ -369,7 +371,8 @@ async def _choose(job: Job, names: list[str], groups: list[Group]) -> tuple[int,
              # Shown a single table, a small model likes to say that it is not about the task.
              # Then it has to look at the columns, and can still say so for each of them.
              "part": {"type": "integer", "maximum": len(groups) - 1,
-                      "minimum": 0 if len(groups) == 1 and groups[0].kind == "table" else -1},
+                      "minimum": 0 if sure or len(groups) == 1 and groups[0].kind == "table"
+                      else -1},
              "columns": {"type": "object", "additionalProperties": False, "required": names,
                          "properties": {n: number for n in names}}}},
         80 + 30 * len(names))
@@ -639,6 +642,12 @@ async def _many(job: Job, site: str, page: Page, text: str) -> tuple[list[Row], 
         if names[0] not in chosen and names[0] not in picked and first is not groups:
             first = groups
             part, chosen = await _choose(job, names, first)
+        if part < 0 and job.open_rows and len(names) > 1:
+            # With most columns on the pages behind the rows, a small model says that no part
+            # fits. So it finds the names first, and then what else stands beside them.
+            part, chosen = await _choose(job, names[:1], first)
+            if names[0] in chosen:
+                chosen = (await _choose(job, names, [first[part]], sure=True))[1] | chosen
         # The table has this column and left it empty, such as a price that a script fills in.
         # Then nothing else in the table is its value.
         if part >= 0 and (own := _mostly_empty(names, first[part])):
