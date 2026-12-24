@@ -352,13 +352,23 @@ def _heading_above(node: Node) -> str:
 def _joined(tables: list[tuple[Node, Group]]) -> list[Group]:
     """Tables with the same columns as one, such as a price list with a table for each service.
 
-    Each row then says which heading it stood under.
+    Each row then says which heading it stood under. A table that has another value for the
+    same name stays apart, such as the yearly prices below the monthly ones.
     """
-    alike: dict[tuple[str, ...], list[tuple[Node, Group]]] = {}
+    alike: list[tuple[tuple[str, ...], dict[str, set[str]], list[tuple[Node, Group]]]] = []
     for node, group in tables:
-        alike.setdefault(group.names, []).append((node, group))
+        first = group.names[0]
+        said = {r[first].value: {f"{k}\n{c.value}" for k, c in r.items()}
+                for r in group.rows if first in r}
+        for names, known, same in alike:
+            if names == group.names and all(v == known.get(n, v) for n, v in said.items()):
+                known.update(said)
+                same.append((node, group))
+                break
+        else:
+            alike.append((group.names, said, [(node, group)]))
     groups = []
-    for same in alike.values():
+    for _, _, same in alike:
         whole = same[0][1]
         if len(same) > 1:
             whole = Group("table", names=whole.names)
@@ -528,6 +538,33 @@ class Page:
     next_url: str | None
 
 
+def _filters(tree: HTMLParser) -> list[Node]:
+    """The labels of checkboxes beside a list. They are no entries.
+
+    A plan or an extra that a person ticks is one, and so is a question that folds out.
+    """
+    found = []
+    for box in tree.css('input[type="checkbox"]'):
+        label = box.parent
+        while label is not None and label.tag not in ("label", "body"):
+            label = label.parent
+        if label is None or label.tag == "body":
+            label = tree.css_first(f'label[for="{id}"]') if re.fullmatch(
+                r"[\w-]+", id := box.attributes.get("id") or "") else None
+        if label is None:
+            continue
+        after = label.next
+        while after is not None and after.tag.startswith("-"):
+            after = after.next
+        folds = after is not None and after.tag not in ("input", "label") and len(
+            _all_text(after)) > 20
+        said = _all_text(label)
+        if not (folds or len(said) > 60 or label.css_first("h1,h2,h3,h4,h5,h6,p")
+                or re.search(r"[$€£¥₹]", said)):
+            found.append(label)
+    return found
+
+
 def read(html: str, url: str) -> Page:
     """Everything on a page that already looks like data."""
     tree = HTMLParser(html)
@@ -546,15 +583,8 @@ def read(html: str, url: str) -> Page:
 
     for noise in tree.css(_NOISE):
         noise.decompose()
-    for box in tree.css('input[type="checkbox"]'):  # a filter beside the list, and not an entry
-        label = box.parent
-        while label is not None and label.tag not in ("label", "body"):
-            label = label.parent
-        if label is None or label.tag == "body":
-            label = tree.css_first(f'label[for="{id}"]') if re.fullmatch(
-                r"[\w-]+", id := box.attributes.get("id") or "") else None
-        if label is not None:
-            label.decompose()
+    for label in _filters(tree):
+        label.decompose()
     subject = about_it.get("main heading") or about_it.get("page title")
     for key, cell in _subject_data(data, subject, urlsplit(url).path).items():
         about_it.setdefault(key, cell)

@@ -475,6 +475,48 @@ def test_tables_with_the_same_columns_are_one():
     assert not any(c.value == "Unit" for g in page.groups for r in g.rows for c in r.values())
 
 
+def test_a_table_with_other_prices_for_the_same_plans_stays_apart():
+    page = read("".join(
+        f"<h2>{when}</h2><table><tr><th>Plan</th><th>Price</th></tr>"
+        f"<tr><td>Basic</td><td>${n}</td></tr><tr><td>Pro</td><td>${n * 2}</td></tr></table>"
+        for when, n in (("Monthly", 9), ("Yearly", 90), ("Until 2024", 5))), URL)
+    assert [[r["Price"].value for r in g.rows] for g in page.groups if g.names] == [
+        ["$9", "$18"], ["$90", "$180"], ["$5", "$10"]]
+
+
+async def test_a_heading_over_a_logo_and_the_name(brain):
+    page = read("<table><tr><th colspan=2>Name</th><th colspan=2>Price</th></tr>" + "".join(
+        f"<tr><td><img src=x></td><td>Coin {i}</td><td></td><td>${i}</td></tr>"
+        for i in range(4)) + "</table>", URL)
+    keys = page.groups[0].keys
+    brain.answers = [{"part": 0, "columns": {"Name": keys.index("Name #2"),
+                                             "Price": keys.index("Price #2")}}]
+    rows, _ = await rows_of(job("Name", "Price"), "s", page, "")
+    assert values(rows)[1] == {"Name": "Coin 1", "Price": "$1"}
+
+
+async def test_the_name_is_never_taken_from_an_empty_column(brain):
+    page = read("<table><tr><th>Plan</th><th>Tier</th><th>Price</th></tr>" + "".join(
+        f"<tr><td></td><td>Tier {i}</td><td>${i}</td></tr>" for i in range(4)) + "</table>", URL)
+    keys = page.groups[0].keys
+    brain.answers = [{"part": 0, "columns": {"Plan": keys.index("Tier"),
+                                             "Price": keys.index("Price")}}]
+    rows, _ = await rows_of(job("Plan", "Price"), "s", page, "")
+    assert values(rows)[1] == {"Plan": "Tier 1", "Price": "$1"}
+
+
+@pytest.mark.parametrize("entry", [
+    "<label class='c'><input type='checkbox'><h3>Extra {} seats</h3><b>$9</b></label>",
+    "<label class='c'><input type='checkbox'>Extra {}, $9 a month</label>",
+    "<div class='c'><input type='checkbox' id='q{}'><label for='q{}'>Can I do Extra {}?</label>"
+    "<div>Yes, this is always possible, on every day.</div></div>"])
+def test_what_a_person_ticks_or_folds_out_is_an_entry(entry):
+    page = read("<main>" + "".join(entry.replace("{}", str(i)) for i in range(4)) + "</main>",
+                URL)
+    said = " ".join(c.value for r in page.groups[0].rows for c in r.values())
+    assert all(f"Extra {i}" in said for i in range(4))
+
+
 def test_filters_beside_a_list_are_no_list():
     filters = "".join(
         f"<div class='f'><h3>{n}</h3>" + "".join(

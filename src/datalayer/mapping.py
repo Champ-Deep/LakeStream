@@ -176,9 +176,14 @@ def _belongs(row: Row, many: list[Row], page: Page) -> bool:
 
 
 def _mostly_empty(names: list[str], group: Group) -> dict[str, str]:
-    """Columns that the table has under the asked name, but with a value in few rows or none."""
-    has = {_word(c): c for c in group.names if c not in group.keys}
-    return {n: has[_word(n)] for n in names if _word(n) in has}
+    """Columns that the table has under the asked name, but with a value in few rows or none.
+
+    One heading can stand over two columns, a logo and the name. Then the second has the values.
+    The first of ``names`` is what a row is about, so it is never left empty.
+    """
+    has = {_word(c): c for c in group.names
+           if c not in group.keys and not any(k.startswith(f"{c} #") for k in group.keys)}
+    return {n: has[_word(n)] for n in names[1:] if _word(n) in has}
 
 
 def _places(group: Group, key: str) -> list[str]:
