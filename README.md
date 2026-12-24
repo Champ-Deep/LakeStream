@@ -51,7 +51,7 @@ its page, and `/pages` says what happened on every page. To do the same in a bro
 - **Follows lists** to page 2, 3 and so on, up to the limits you set.
 - **Watches.** The same pages again every day, week or month, with a list of new, changed and gone rows.
 - **Says why a page is missing**, for example that the site refused, instead of leaving a gap.
-- **Works with your tools.** CSV with the source of each value, a [REST API](openapi.yaml), and an
+- **Works with your tools.** Excel and CSV with the source of each value, a [REST API](openapi.yaml), and an
   MCP server so that Claude and other agents can ask for a table. A step that changes something
   is previewed first.
 

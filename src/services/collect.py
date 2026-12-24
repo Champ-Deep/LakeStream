@@ -42,6 +42,11 @@ def ready() -> bool:
     return bool(settings.data_layer_url and settings.data_layer_key)
 
 
+def first_page() -> str:
+    """Where a person starts: at the question box, on a server that can collect."""
+    return "/collect" if ready() else "/"
+
+
 async def _ask(
     method: str,
     path: str,

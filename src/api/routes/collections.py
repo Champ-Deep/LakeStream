@@ -1,5 +1,6 @@
 """Collections: say what you want from the web, get rows with the words they were read from."""
 
+import asyncio
 import csv
 import io
 import re
@@ -11,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.middleware.auth import require_org
 from src.db.pool import get_pool
-from src.services import collect
+from src.services import collect, workbook
 
 router = APIRouter(prefix="/collections", tags=["collections"])
 
@@ -143,15 +144,8 @@ async def unwatch(request: Request, id: UUID) -> dict[str, Any]:
 
 @router.get("/{id}/export.csv")
 async def export(request: Request, id: UUID) -> Response:
-    """Every row as a spreadsheet, each with its page and the words it was read from."""
-    _, _, look_for = _who(request)
-    pool = await get_pool()
-    try:
-        collection = await collect.get(pool, look_for, id)
-        rows = [row async for row in collect.all_rows(pool, look_for, id)]
-    except collect.CollectError as e:
-        raise _told(e) from e
-    names = [c["name"] for c in collection["columns"]]
+    """Every row as plain text, each with its page and the words it was read from."""
+    name, names, rows = await _everything(request, id)
     out = io.StringIO()
     out.write("\ufeff")  # Excel reads the file as UTF-8 only with this
     sheet = csv.writer(out)
@@ -170,12 +164,39 @@ async def export(request: Request, id: UUID) -> Response:
                 )
             ]
         )
-    name = re.sub(r"[^a-z0-9]+", "-", collection["name"].lower()).strip("-")[:60] or "collection"
+    return _download(out.getvalue(), "text/csv; charset=utf-8", f"{name}.csv")
+
+
+@router.get("/{id}/export.xlsx")
+async def export_excel(request: Request, id: UUID) -> Response:
+    """Every row for Excel: prices as numbers, and a second sheet with the proof."""
+    name, names, rows = await _everything(request, id)
+    return _download(
+        await asyncio.to_thread(workbook.build, names, rows),
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        f"{name}.xlsx",
+    )
+
+
+async def _everything(request: Request, id: UUID) -> tuple[str, list[str], list[dict[str, Any]]]:
+    """A name for the file, the columns, and all rows."""
+    _, _, look_for = _who(request)
+    pool = await get_pool()
+    try:
+        collection = await collect.get(pool, look_for, id)
+        rows = [row async for row in collect.all_rows(pool, look_for, id)]
+    except collect.CollectError as e:
+        raise _told(e) from e
+    name = re.sub(r"[^a-z0-9]+", "-", collection["name"].lower()).strip("-")[:60]
+    return name or "collection", [c["name"] for c in collection["columns"]], rows
+
+
+def _download(content: str | bytes, media_type: str, filename: str) -> Response:
     return Response(
-        out.getvalue(),
-        media_type="text/csv; charset=utf-8",
+        content,
+        media_type=media_type,
         headers={
-            "Content-Disposition": f'attachment; filename="{name}.csv"',
+            "Content-Disposition": f'attachment; filename="{filename}"',
             "Cache-Control": "no-store",
         },
     )

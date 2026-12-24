@@ -10,9 +10,10 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from openpyxl import load_workbook
 
 from src.config.settings import get_settings
-from src.services import collect
+from src.services import collect, workbook
 
 from .test_two_organisations import _member
 
@@ -144,6 +145,7 @@ async def test_only_its_owner_and_an_admin_reach_a_collection(pool, layer, ann):
         ("GET", f"/{id}/rows"),
         ("GET", f"/{id}/pages"),
         ("GET", f"/{id}/export.csv"),
+        ("GET", f"/{id}/export.xlsx"),
         ("GET", f"/{id}/changes"),
         ("POST", f"/{id}/watch"),
         ("POST", f"/{id}/watch/check"),
@@ -234,6 +236,58 @@ async def test_a_page_cannot_put_a_formula_in_the_spreadsheet(ann, layer):
     assert head[:3] == ["Plan", "'=Price", "Page"]
     assert (one[0], one[4], one[5]) == ("'=HYPERLINK(1)", "'+1", "'@x")
     assert (two[0], two[1]) == ("Pro", "")
+
+
+async def test_the_excel_file_has_numbers_and_the_proof_of_each_value(ann, layer):
+    layer.rows = [
+        {"Plan": ("=HYPERLINK(1)", "+1"), "=Price": ("$1,200.50", "for $1,200.50 a year")},
+        {"Plan": ("Pro\x0b", "Pro $9"), "=Price": ("$9", "Pro $9")},
+        {"Plan": ("Free", "Free")},
+    ]
+    id = (await _start(ann)).json()["id"]
+    answer = await ann.http.get(f"/api/collections/{id}/export.xlsx")
+
+    assert answer.headers["content-disposition"].endswith('.xlsx"')
+    book = load_workbook(io.BytesIO(answer.content))
+    head, one, two, three = book["Rows"].iter_rows()
+    assert [c.value for c in head] == ["Plan", "=Price", "Page", "Read on (UTC)"]
+    assert (one[0].value, one[0].data_type, head[1].data_type) == ("=HYPERLINK(1)", "s", "s")
+    assert (one[1].value, one[1].number_format) == (1200.5, '"$"#,##0.00')
+    assert (two[0].value, two[1].value, three[1].value) == ("Pro", 9, None)
+    proofs = [[c.value for c in row] for row in book["Sources"].iter_rows(min_row=2)]
+    assert len(proofs) == 5
+    assert proofs[1] == [
+        2, "=Price", "$1,200.50", "for $1,200.50 a year", "https://shop.example/pricing"]
+
+
+@pytest.mark.parametrize(
+    "values, numbers",
+    [
+        (["£51.77", "£9"], [51.77, 9]),
+        (["12", "", "1,000"], [12, None, 1000]),
+        (["12.5%"], [0.125]),
+        (["$5", "€5"], None),  # two currencies
+        (["$5", "Ask us"], None),
+        (["1.234"], None),  # over a thousand in half of the world
+        (["1.299,00"], None),
+        (["00501", "10001"], None),  # a postcode
+        (["+91 80 4000 1234"], None),
+        (["1234567890123456"], None),  # Excel keeps 15 digits
+        (["", ""], None),
+    ],
+)
+def test_only_sure_numbers_become_numbers(values, numbers):
+    made = workbook._numbers(values)
+    assert (made and made[0]) == numbers
+
+
+async def test_sign_in_opens_the_question_box_where_it_can_be_used(pool, ann, monkeypatch):
+    async def after_login() -> str:
+        return (await ann.http.get("/login")).headers["location"]
+
+    assert await after_login() == "/collect"
+    monkeypatch.setattr(get_settings(), "data_layer_url", "")
+    assert await after_login() == "/"
 
 
 @pytest.mark.parametrize(

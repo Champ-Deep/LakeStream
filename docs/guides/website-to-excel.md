@@ -41,15 +41,19 @@ take one from the wrong column.
 
 ## 4. Open it in Excel
 
-Select **Download CSV** and open the file. It has your columns, the page, when it was read, and the
-words behind each value. A price stays as the site writes it, such as `£51.77`. To calculate with it,
-use **Find and Replace** in Excel to remove the currency sign.
+Select **Download for Excel** and open the file. The sheet **Rows** has your columns, the page and
+when it was read. Prices and amounts are numbers, so you can sort and add them up. When one value in
+a column is not surely a number, such as "Ask us" or prices in two currencies, the whole column
+stays as text.
+
+The sheet **Sources** has every value once more as the page writes it, with the words around it.
+**CSV** gives the same as plain text for other programs.
 
 ## 5. Keep it up to date
 
 Choose **Every day**, **Every week** or **Every month** under **Keep this up to date**. The same pages are read
 again, and **Changes** lists what is new, changed or gone, with the old and the new value. The next
-**Download CSV** has the latest rows.
+**Download for Excel** has the latest rows.
 
 ![The list of changes with old and new prices](../images/collect-changes.jpg)
 

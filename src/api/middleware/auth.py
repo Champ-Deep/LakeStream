@@ -29,6 +29,7 @@ from src.db.pool import get_pool
 from src.db.queries.users import get_user_by_id
 from src.models.auth import User
 from src.services.auth import decode_access_token
+from src.services.collect import first_page
 
 security = HTTPBearer()
 log = structlog.get_logger()
@@ -283,7 +284,7 @@ class TenantContextMiddleware(BaseHTTPMiddleware):
 
         # Redirect authenticated users away from login to dashboard
         if authenticated and path == "/login":
-            return RedirectResponse(url="/", status_code=302)
+            return RedirectResponse(url=first_page(), status_code=302)
 
         # Protect web routes — redirect unauthenticated users to /login
         is_public = path in PUBLIC_PATHS or any(path.startswith(p) for p in PUBLIC_PREFIXES)
