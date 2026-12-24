@@ -12,6 +12,7 @@ from src.api.routes.web._shared import (
     _require_admin,
     get_templates,
 )
+from src.services import collect
 
 logger = structlog.get_logger()
 router = APIRouter(tags=["web"])
@@ -183,6 +184,11 @@ async def delete_user(request: Request, user_id: UUID):
     if str(user_id) == _auth_user_id(request):
         return RedirectResponse(url="/users?error=cannot_delete_self", status_code=302)
 
+    if collect.ready():
+        try:
+            await collect.stop_all(pool, user_id)
+        except collect.CollectError as e:
+            logger.warning("collections_not_stopped", user=str(user_id), status=e.status)
     await pool.execute("DELETE FROM users WHERE id = $1", user_id)
     return RedirectResponse(url="/users", status_code=302)
 

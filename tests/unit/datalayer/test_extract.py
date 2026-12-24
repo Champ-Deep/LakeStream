@@ -8,7 +8,7 @@ import time
 import pytest
 
 from src.datalayer import mapping, model
-from src.datalayer.extract import Finder, ground, plain, read
+from src.datalayer.extract import BESIDE, Finder, ground, plain, read
 from src.datalayer.mapping import Job, NeedsModelError, rows_of
 
 URL = "https://shop.example/list"
@@ -285,8 +285,15 @@ async def test_a_link_column_gets_the_address_of_the_words_it_stands_on(brain):
 
 async def test_an_address_is_not_a_name(brain):
     keys = LIST.groups[0].keys
-    brain.answers = [{"part": 0, "columns": {"Name": keys.index("h3 > a @href")}}, {"rows": []}]
-    assert await rows_of(job("Name"), "s", LIST, "") == ([], "text")
+    brain.answers = [{"part": 0, "columns": {"Name": keys.index("h3 > a @href")}}]
+    rows, _ = await rows_of(job("Name"), "s", LIST, "")
+    assert [r["Name"].value for r in rows] == NAMES
+    # A link on a picture has no words.
+    page = read("<ul>" + "".join(f"<li><a href='/{n}'><img src='x'></a><p>Some words, {n}</p></li>"
+                                  for n in range(4)) + "</ul>", URL)
+    brain.answers = [{"part": 0, "columns": {"Name": page.groups[0].keys.index("a @href")}},
+                     {"rows": []}]
+    assert await rows_of(job("Name"), "s", page, "") == ([], "text")
 
 
 @pytest.mark.parametrize("answer", [
@@ -454,6 +461,136 @@ async def test_the_history_of_one_thing_does_not_stand_for_its_facts(brain):
     # A list that is only names stays one when the page is about nothing more.
     brain.answers = [wrong, nothing, {"rows": []}]
     assert len((await rows_of(job(*fact), "s", page("Packages"), text))[0]) == 4
+
+
+async def test_a_number_goes_by_the_word_beside_it(brain):
+    page = read("<ul>" + "".join(
+        f"<li><h3>{n}</h3><a class='s'><div><b>{i}.1k</b></div><div class='l'>likes</div></a>"
+        f"<a class='s'><div class='l'>Open issues</div><div>{i}</div></a>"
+        f"<div><p>$1{i}</p><p>In stock</p></div></li>" for i, n in enumerate(NAMES))
+        + "</ul>", URL)
+    row = page.groups[0].rows[1]
+    said = {k.removeprefix(BESIDE): c.value for k, c in row.items() if k.startswith(BESIDE)}
+    assert said == {"likes": "1.1k", "Open issues": "1"}  # a price is not the stock
+    keys = page.groups[0].keys
+    brain.answers = [{"part": 0, "columns": {"Name": keys.index("h3"), "Likes": next(
+        i for i, k in enumerate(keys) if k.endswith("div.l"))}}]  # the word, not its number
+    rows, _ = await rows_of(job("Name", "Likes"), "s", page, "")
+    assert rows[1]["Likes"].value == "1.1k"
+
+
+async def test_a_count_of_places_is_not_the_places(brain):
+    page = read("<ul>" + "".join(
+        f"<li><h3>{n}</h3><p class='loc'>Pune, Delhi</p><div><b>2</b><i>locations</i></div></li>"
+        for n in NAMES) + "</ul>", URL)
+    keys = page.groups[0].keys
+    brain.answers = [{"part": 0, "columns": {"Name": keys.index("h3"),
+                                             "Locations": keys.index("p.loc")}}]
+    rows, _ = await rows_of(job("Name", "Locations"), "s", page, "")
+    assert rows[0]["Locations"].value == "Pune, Delhi"
+
+
+async def test_a_card_without_a_price_does_not_get_its_stock(brain):
+    def line(kind, value):
+        return f"<li class='{kind}'><div class='row'><span class='value'>{value}</span></div></li>"
+
+    page = read("<div>" + "".join(
+        f"<div class='card'><h3>{n}</h3><ul>{line('price', '$5') if i else ''}"
+        f"{line('stock', '9 left')}</ul></div>" for i, n in enumerate(NAMES)) + "</div>", URL)
+    keys = page.groups[0].keys
+    brain.answers = [{"part": 0, "columns": {"Name": keys.index("h3"), "Price": next(
+        i for i, k in enumerate(keys) if "li.price" in k)}}]
+    rows, _ = await rows_of(job("Name", "Price"), "s", page, "")
+    assert values(rows)[0] == {"Name": NAMES[0]} and rows[1]["Price"].value == "$5"
+
+
+async def test_adverts_with_a_link_do_not_replace_the_entries(brain):
+    page = read("<div>" + "".join(
+        f"<div class='c'><h3>{f'<a href=/{i}>Advert {i}</a>' if i > 4 else f'Shop {i}'}</h3>"
+        f"<p>Some words about it</p></div>" for i in range(8)) + "</div>", URL)
+    brain.answers = [{"part": 0, "columns": {"Name": page.groups[0].keys.index("h3")}}]
+    rows, _ = await rows_of(job("Name"), "s", page, "")
+    assert [r["Name"].value for r in rows][:5] == [f"Shop {i}" for i in range(5)]
+
+
+async def test_a_course_gets_no_other_courses_address(brain):
+    titles = ("JavaScript guide for all", "Going to production", "React Native", "Rust")
+    page = read("<ul>" + "".join(
+        f"<li><a href='/{i}'>{t}</a> <i>a course to read</i></li>" for i, t in enumerate(titles))
+        + "</ul>", URL)
+    names = ("Java", "Go", "React", "Rust")
+    brain.answers = [{"part": -1, "columns": {}},
+                     {"rows": [{"Course": n, "Link": "see"} for n in names]}]
+    rows, _ = await rows_of(job("Course", "Link"), "s", page,
+                            "\n\n".join(f"{n}: see" for n in names))
+    assert [r["Link"].value for r in rows] == ["see"] * 3 + ["https://shop.example/3"]
+
+
+def test_a_rating_and_its_reviews_are_two_values():
+    page = read("<ul>" + "".join(
+        f"<li><h3>{n}</h3><div class='r'><span>4.1</span><span>121</span></div>"
+        f"<a class='p' href='/{n[0]}'><span>$9</span><sup>99</sup></a></li>" for n in NAMES)
+        + "</ul>", URL)
+    row = page.groups[0].rows[0]
+    assert row["div.r > span"].value == "4.1" and row["div.r > span #2"].value == "121"
+    assert row["a.p"].value == "$9 99" and row["a.p @href"].value == "https://shop.example/A"
+
+
+def test_cards_come_before_the_pieces_in_them():
+    """A price per currency repeats in a card, and the prices are a longer list than the cards."""
+    prices = "".join(f"<div class='price'><span>{s}</span><span>{n}</span></div>"
+                     f"<div class='per'>for each user a month</div>"
+                     for s, n in (("$", 25), ("£", 20), ("€", 25), ("AU$", 35)))
+    filler = "".join("<section class='s'>" + "".join(
+        f"<div class='bit{i}'>some more words here {n}</div>" for n in range(5)) + "</section>"
+        for i in range(8))
+    page = read(f"{filler}<div>" + "".join(
+        f"<article class='card'><h3>{n}</h3>{prices}</article>" for n in NAMES) + "</div>", URL)
+    first = page.groups[0].rows[0]
+    assert first["h3"].value == NAMES[0] and first["div.price"].value == "$ 25"
+
+
+async def test_a_job_read_from_the_text_gets_its_own_address(brain):
+    page = read("<ul>" + "".join(
+        f"<li><a href='/jobs/{n}'>{n} (S24) is hiring a cook</a> <span>(jobs.example)</span></li>"
+        for n in ("Acme", "Bolt", "Crux")) + "</ul>", URL)
+    given = {"Company": "Bolt", "Job": "cook", "Link": "jobs.example"}
+    brain.answers = [{"part": -1, "columns": {}}, {"rows": [given, given | {"Company": "Dune"}]}]
+    rows, _ = await rows_of(job("Company", "Job", "Link"), "s", page,
+                            "Bolt (S24) is hiring a cook (jobs.example)\n\n"
+                            "Dune: cook, jobs.example")
+    assert [r["Link"].value for r in rows] == ["https://shop.example/jobs/Bolt", "jobs.example"]
+
+
+async def test_the_link_in_a_heading_is_the_name(brain):
+    page = read("<ul>" + "".join(
+        f"<li><h3><a href='/{n}'>{n}</a><div class='copy'>{n}: ^1.0 copied</div></h3></li>"
+        for n in ("http", "intl", "uuid")) + "</ul>", URL)
+    keys = page.groups[0].keys
+    brain.answers = [{"part": 0, "columns": {
+        "Package": next(i for i, k in enumerate(keys) if k.endswith("div.copy"))}}]
+    rows, _ = await rows_of(job("Package"), "s", page, "")
+    assert [r["Package"].value for r in rows] == ["http", "intl", "uuid"]
+
+
+async def test_an_entry_in_another_wrapper_keeps_its_values(brain):
+    page = read("<ul>" + "".join(
+        f"<li><h3>{n}</h3><div class='{'plain' if i == 1 else 'colours'}'><div class='t'>"
+        f"<p class='kind'>Kind {i}</p></div></div></li>" for i, n in enumerate(NAMES * 4))
+        + "</ul>", URL)
+    keys = page.groups[0].keys
+    brain.answers = [{"part": 0, "columns": {"Name": keys.index("h3"), "Kind": next(
+        i for i, k in enumerate(keys) if k.endswith("p.kind"))}}]
+    rows, _ = await rows_of(job("Name", "Kind"), "s", page, "")
+    assert [r["Kind"].value for r in rows] == [f"Kind {i}" for i in range(12)]
+
+
+async def test_the_way_up_is_not_an_entry_of_a_folder():
+    page = read("<table><tr><th>Name</th><th>Size</th></tr><tr><td>../</td><td>-</td></tr>"
+                "<tr><td>3.9.0/</td><td>4K</td></tr><tr><td>4.0.0/</td><td>4K</td></tr></table>",
+                URL)
+    rows, _ = await rows_of(job("Name", "Size"), "s", page, "")
+    assert [r["Name"].value for r in rows] == ["3.9.0/", "4.0.0/"]
 
 
 async def test_a_shortened_name_from_the_text_is_made_whole(brain):
