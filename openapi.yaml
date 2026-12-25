@@ -196,7 +196,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Dataset" }
-              example: { id: 7b1c0a52-9c1e-4c0e-8a55-0f6f6f3b2a10, name: Leaders of three software companies, task: The executives and what they do, columns: [{ name: Name, description: "" }, { name: Job title, description: "" }], searches: [], one_row_per_page: false, follow_pages: true, open_rows: false, max_pages: 20, max_rows: 200, status: queued, problem: null, limit_reached: null, pages: 3, pages_read: 0, pages_failed: 0, rows: 0, watched: null, created_at: "2026-12-24T09:00:00Z", started_at: null, finished_at: null, cost_usd: 0 }
+              example: { id: 7b1c0a52-9c1e-4c0e-8a55-0f6f6f3b2a10, name: Leaders of three software companies, task: The executives and what they do, columns: [{ name: Name, description: "" }, { name: Job title, description: "" }], searches: [], one_row_per_page: false, follow_pages: true, open_rows: false, max_pages: 20, max_rows: 200, status: queued, problem: null, limit_reached: null, pages: 3, pages_read: 0, pages_failed: 0, rows: 0, rows_to_open: 0, watched: null, created_at: "2026-12-24T09:00:00Z", started_at: null, finished_at: null, cost_usd: 0 }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -221,7 +221,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/DatasetList" }
-              example: { data: [{ id: 7b1c0a52-9c1e-4c0e-8a55-0f6f6f3b2a10, name: Leaders of three software companies, task: The executives and what they do, columns: [{ name: Name, description: "" }, { name: Job title, description: "" }], searches: [], one_row_per_page: false, follow_pages: true, open_rows: false, max_pages: 20, max_rows: 200, status: done, problem: null, limit_reached: null, pages: 3, pages_read: 3, pages_failed: 0, rows: 56, watched: null, created_at: "2026-12-24T09:00:00Z", started_at: "2026-12-24T09:00:01Z", finished_at: "2026-12-24T09:00:52Z", cost_usd: 0 }], next_cursor: null }
+              example: { data: [{ id: 7b1c0a52-9c1e-4c0e-8a55-0f6f6f3b2a10, name: Leaders of three software companies, task: The executives and what they do, columns: [{ name: Name, description: "" }, { name: Job title, description: "" }], searches: [], one_row_per_page: false, follow_pages: true, open_rows: false, max_pages: 20, max_rows: 200, status: done, problem: null, limit_reached: null, pages: 3, pages_read: 3, pages_failed: 0, rows: 56, rows_to_open: 0, watched: null, created_at: "2026-12-24T09:00:00Z", started_at: "2026-12-24T09:00:01Z", finished_at: "2026-12-24T09:00:52Z", cost_usd: 0 }], next_cursor: null }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -245,7 +245,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Dataset" }
-              example: { id: 7b1c0a52-9c1e-4c0e-8a55-0f6f6f3b2a10, name: Leaders of three software companies, task: The executives and what they do, columns: [{ name: Name, description: "" }, { name: Job title, description: "" }], searches: [], one_row_per_page: false, follow_pages: true, open_rows: false, max_pages: 20, max_rows: 200, status: done, problem: null, limit_reached: null, pages: 3, pages_read: 3, pages_failed: 0, rows: 56, watched: null, created_at: "2026-12-24T09:00:00Z", started_at: "2026-12-24T09:00:01Z", finished_at: "2026-12-24T09:00:52Z", cost_usd: 0 }
+              example: { id: 7b1c0a52-9c1e-4c0e-8a55-0f6f6f3b2a10, name: Leaders of three software companies, task: The executives and what they do, columns: [{ name: Name, description: "" }, { name: Job title, description: "" }], searches: [], one_row_per_page: false, follow_pages: true, open_rows: false, max_pages: 20, max_rows: 200, status: done, problem: null, limit_reached: null, pages: 3, pages_read: 3, pages_failed: 0, rows: 56, rows_to_open: 0, watched: null, created_at: "2026-12-24T09:00:00Z", started_at: "2026-12-24T09:00:01Z", finished_at: "2026-12-24T09:00:52Z", cost_usd: 0 }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -326,7 +326,7 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Dataset" }
-              example: { id: 7b1c0a52-9c1e-4c0e-8a55-0f6f6f3b2a10, name: Leaders of three software companies, task: The executives and what they do, columns: [{ name: Name, description: "" }, { name: Job title, description: "" }], searches: [], one_row_per_page: false, follow_pages: true, open_rows: false, max_pages: 20, max_rows: 200, status: cancelled, problem: null, limit_reached: null, pages: 3, pages_read: 3, pages_failed: 0, rows: 56, watched: null, created_at: "2026-12-24T09:00:00Z", started_at: "2026-12-24T09:00:01Z", finished_at: "2026-12-24T09:00:52Z", cost_usd: 0 }
+              example: { id: 7b1c0a52-9c1e-4c0e-8a55-0f6f6f3b2a10, name: Leaders of three software companies, task: The executives and what they do, columns: [{ name: Name, description: "" }, { name: Job title, description: "" }], searches: [], one_row_per_page: false, follow_pages: true, open_rows: false, max_pages: 20, max_rows: 200, status: cancelled, problem: null, limit_reached: null, pages: 3, pages_read: 3, pages_failed: 0, rows: 56, rows_to_open: 0, watched: null, created_at: "2026-12-24T09:00:00Z", started_at: "2026-12-24T09:00:01Z", finished_at: "2026-12-24T09:00:52Z", cost_usd: 0 }
         "400": { $ref: "#/components/responses/BadRequest" }
         "401": { $ref: "#/components/responses/Unauthorized" }
         "403": { $ref: "#/components/responses/Forbidden" }
@@ -1003,7 +1003,7 @@ components:
         one_row_per_page: { type: boolean }
     Dataset:
       type: object
-      required: [id, name, task, columns, searches, one_row_per_page, follow_pages, open_rows, max_pages, max_rows, status, problem, limit_reached, pages, pages_read, pages_failed, rows, watched, created_at, started_at, finished_at, cost_usd]
+      required: [id, name, task, columns, searches, one_row_per_page, follow_pages, open_rows, max_pages, max_rows, status, problem, limit_reached, pages, pages_read, pages_failed, rows, rows_to_open, watched, created_at, started_at, finished_at, cost_usd]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -1031,6 +1031,7 @@ components:
         pages_read: { type: integer }
         pages_failed: { type: integer }
         rows: { type: integer }
+        rows_to_open: { type: integer, description: "Rows with an empty column whose name leads to a page of its own. Start the dataset again with open_rows to read these pages." }
         watched: { type: [string, "null"], enum: [day, week, month, null], description: How often it is read again. Null when it is not watched. }
         created_at: { $ref: "#/components/schemas/Timestamp" }
         started_at: { oneOf: [{ $ref: "#/components/schemas/Timestamp" }, { type: "null" }] }

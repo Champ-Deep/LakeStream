@@ -134,7 +134,18 @@ def _full(row: Row, page: Page) -> Row:
     return out
 
 
-def _linked(row: Row, own: list[str], page: Page) -> Row:
+Links = list[tuple[str, Cell]]
+
+
+def _links(page: Page) -> Links:
+    """The words of each link in the page's parts, and its address."""
+    found = {(_whole(at, beside).value, c.value): c
+             for g in page.groups for beside in g.rows for k, c in beside.items()
+             if " @href" in k and (at := k.replace(" @href", "")) in beside}
+    return [(words, c) for (words, _), c in found.items()]
+
+
+def _linked(row: Row, own: list[str], links: Links) -> Row:
     """A row read from the text, with the address behind its words in a column called "Link".
 
     The text has no addresses, so the column would hold what the page prints, such as the
@@ -144,12 +155,10 @@ def _linked(row: Row, own: list[str], page: Page) -> Row:
     said = [c.value for n, c in row.items() if n not in own]
 
     def tells(words: str) -> bool:
-        return words == said[0] or len(said) > 1 and all(
+        return words == said[0] or len(said) > 1 and said[0] in words and all(
             re.search(rf"(?<!\w){re.escape(v)}(?!\w)", words) for v in said)
 
-    found = {c.value: c for g in page.groups for beside in g.rows for k, c in beside.items()
-             if " @href" in k and (at := k.replace(" @href", "")) in beside
-             and tells(_whole(at, beside).value)} if own and said else {}
+    found = {c.value: c for words, c in links if tells(words)} if own and said else {}
     return row | dict.fromkeys(own, next(iter(found.values()))) if len(found) == 1 else row
 
 
@@ -517,28 +526,41 @@ def _acts(words: str, to: str) -> bool:
         _DOES_SOMETHING.fullmatch(p.rpartition(".")[0] or p) for p in parts)
 
 
-def own_page(row: Row, first: str, page: Page) -> str | None:
-    """Where the row's name leads, when it leads to one place."""
-    if first not in row:
-        return None
-    said, name = {c.value for c in row.values()}, row[first].value
-    entry = {beside[f"{k} @href"].value for g in page.groups for beside in g.rows
-             if said <= {c.value for c in beside.values()}
-             for k, c in beside.items() if c.value == name and f"{k} @href" in beside}
-    if not entry:
-        # The name is no link, but "View bio" beside it is. A section with many names holds the
-        # same words, so the smallest part around them counts.
-        around = [(len(beside), beside[f"{k} @href"].value) for g in page.groups
-                  for k in _buttons(g) for beside in g.rows if f"{k} @href" in beside
-                  and beside[f"{k} @href"].value not in page.not_to_follow
-                  and not _acts(beside[k].value, beside[f"{k} @href"].value)
-                  and said <= {c.value for c in beside.values()}]
-        entry = {to for size, to in around if size == min(around)[0]}
-    if len(entry) == 1:
-        return entry.pop()
-    found = _linked({first: row[first]} | row, [""], page).get("") or _linked(
-        {first: row[first]}, [""], page).get("")
-    return found.value if found else None
+class OwnPages:
+    """Where the names of a page's rows lead. The page is gone through once, for all its rows."""
+
+    def __init__(self, page: Page) -> None:
+        self.links = _links(page)
+        # The entries that say a value: their cells, their values and their "View bio" links.
+        self.saying: dict[str, list[tuple[Row, set[str], list[str]]]] = {}
+        for group in page.groups:
+            buttons = _buttons(group)
+            for beside in group.rows:
+                values = {c.value for c in beside.values()}
+                more = [to for k in buttons if f"{k} @href" in beside
+                        and (to := beside[f"{k} @href"].value) not in page.not_to_follow
+                        and not _acts(beside[k].value, to)]
+                for value in values:
+                    self.saying.setdefault(value, []).append((beside, values, more))
+
+    def of(self, row: Row, first: str) -> str | None:
+        """Where the row's name leads, when it leads to one place."""
+        if first not in row:
+            return None
+        said, name = {c.value for c in row.values()}, row[first].value
+        around = [e for e in self.saying.get(name, []) if said <= e[1]]
+        entry = {beside[f"{k} @href"].value for beside, _, _ in around
+                 for k, c in beside.items() if c.value == name and f"{k} @href" in beside}
+        if not entry:
+            # The name is no link, but "View bio" beside it is. A section with many names holds
+            # the same words, so the smallest part around them counts.
+            smallest = min((len(beside) for beside, _, more in around if more), default=0)
+            entry = {to for beside, _, more in around if len(beside) == smallest for to in more}
+        if len(entry) == 1:
+            return entry.pop()
+        found = _linked({first: row[first]} | row, [""], self.links).get("") or _linked(
+            {first: row[first]}, [""], self.links).get("")
+        return found.value if found else None
 
 
 def _is_about(name: str, page: Page, text: str) -> bool:
@@ -688,4 +710,5 @@ async def _many(job: Job, site: str, page: Page, text: str) -> tuple[list[Row], 
         raise NeedsModelError
     rows = await _read_text(job, names, text, alone=False)
     asked = [n for n in names if _word(n) in _LINK]
-    return [_linked(_full(r, page), asked, page) for r in rows], "text"
+    links = _links(page) if asked else []
+    return [_linked(_full(r, page), asked, links) for r in rows], "text"
