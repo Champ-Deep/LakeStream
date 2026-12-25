@@ -11,7 +11,7 @@ import asyncio
 import json
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 import asyncpg
@@ -34,8 +34,13 @@ def database_url() -> str:
     if not url:
         raise NotConfiguredError("DATA_LAYER_DATABASE_URL is not set")
     try:
-        for host in urlsplit(url).netloc.rpartition("@")[2].split(","):  # Postgres takes several
+        parts = urlsplit(url)
+        for host in parts.netloc.rpartition("@")[2].split(","):  # Postgres takes several
             _ = urlsplit(f"//{host}").port
+        if parts.query:
+            parse_qs(parts.query, strict_parsing=True)
+        if "@" in parts.path + parts.fragment:  # the rest of a password that was cut off
+            raise ValueError
     except ValueError:
         raise NotConfiguredError(
             "DATA_LAYER_DATABASE_URL is not a valid address. Write special characters in the user "
