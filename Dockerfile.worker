@@ -10,11 +10,11 @@ WORKDIR /app
 COPY requirements.txt pyproject.toml ./
 RUN pip install --no-cache-dir --upgrade pip \
     && pip install --no-cache-dir -r requirements.txt \
-    && pip install "scrapling[fetchers]" \
     && python -m playwright install-deps \
     && python -m camoucat fetch \
     && scrapling install
 
 COPY src/ ./src/
 
-CMD ["python", "-m", "arq", "src.queue.worker.WorkerSettings"]
+# The worker brings the database up to date too, or does not start.
+CMD ["sh", "-c", "python -m src.db.migrate && exec python -m arq src.queue.worker.WorkerSettings"]

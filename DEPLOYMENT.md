@@ -149,6 +149,8 @@ railway variables set LAKECURRENT_ENABLED=true
    # In Railway web service console, or via CLI:
    railway run python -m src.db.migrate
    ```
+   The server also does this at each start. When a database change fails, or the database does
+   not answer for a minute, the server stops and its log names the change or the reason.
 
 6. **Verify deployment:**
    - Open your Railway domain: `https://<your-app>.railway.app`
@@ -279,3 +281,17 @@ After successful deployment:
 3. Add proxy services (Bright Data, Smartproxy)
 4. Test with production data
 5. Invite team members to create accounts
+
+## Updating the packages
+
+`requirements.txt` holds the exact version of every package, so two installs are the same. It is
+made from `pyproject.toml`. To take newer versions:
+
+```bash
+uv pip compile pyproject.toml --universal --python-version 3.12 --upgrade -o requirements.txt
+uvx pip-audit -r requirements.txt --no-deps --disable-pip   # known security holes
+pip install -r requirements.txt && pytest
+```
+
+`pyproject.toml` says why a package is held at an older version. When a package is new in the
+list or jumps to a new major version, look at its licence too: some change it between versions.

@@ -25,13 +25,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
 
     log = structlog.get_logger()
 
-    # Run database migrations on startup
+    # New code on an old database fails later and in odd places, so this ends the start.
+    from src.db.migrate import MigrationError, run_migrations
+
     try:
-        from src.db.migrate import run_migrations
         await run_migrations()
-        log.info("migrations_complete")
-    except Exception as e:
-        log.warning("migrations_failed", error=str(e))
+    except MigrationError as e:
+        log.error("migrations_failed", error=str(e))
+        raise
+    log.info("migrations_complete")
 
     try:
         await get_pool()

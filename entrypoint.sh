@@ -11,7 +11,10 @@ if [ "$SERVICE_MODE" = "adapter" ]; then
 fi
 
 echo "=== Running database migrations ==="
-timeout 660 python -m src.db.migrate || echo "WARNING: Migrations failed or timed out, continuing anyway..."
+timeout 660 python -m src.db.migrate || {
+    echo "ERROR: The database is not up to date, so LakeStream does not start. See the line above." >&2
+    exit 1
+}
 
 if [ "$SERVICE_MODE" = "worker" ]; then
     echo "=== Starting ARQ worker ==="
