@@ -86,10 +86,36 @@ async def _backfill_renamed_migration_bookkeeping(pool: asyncpg.Pool) -> None:
 _MIGRATION_LOCK = 7_301_202
 
 
+# A database that starts together with the app needs a moment.
+_WAIT_SECONDS = 60
+
+
+class MigrationError(RuntimeError):
+    """The database is not up to date, so the app must not start on it."""
+
+
+async def _connect(database_url: str) -> asyncpg.Connection:
+    """Connect, and wait for a database that is still starting."""
+    loop = asyncio.get_running_loop()
+    end = loop.time() + _WAIT_SECONDS
+    while True:
+        try:
+            return await asyncpg.connect(database_url, timeout=10)
+        except (OSError, TimeoutError, asyncpg.CannotConnectNowError) as e:
+            if loop.time() >= end:
+                raise MigrationError(
+                    f"The database did not answer for {_WAIT_SECONDS} seconds "
+                    f"({type(e).__name__}). Check DATABASE_URL and that the database runs."
+                ) from e
+            await asyncio.sleep(1)
+        except asyncpg.PostgresError as e:
+            raise MigrationError(f"The database refused the connection: {e}") from e
+
+
 async def run_migrations() -> None:
     """Bring the database up to date. One at a time: the server and the worker start together."""
     database_url = get_db_url()
-    waiting = await asyncpg.connect(database_url)
+    waiting = await _connect(database_url)
     try:
         # A lock that ends with its transaction also works behind a connection pooler.
         async with waiting.transaction():
@@ -124,7 +150,13 @@ async def _migrate(database_url: str) -> None:
         if not exists:
             with open(path) as f:
                 sql = f.read()
-            await pool.execute(sql)
+            try:
+                await pool.execute(sql)
+            except (asyncpg.PostgresError, TimeoutError) as e:
+                raise MigrationError(
+                    f"The database change {name} failed: {str(e) or type(e).__name__}. The "
+                    "changes before it are in place. Fix the cause and start again."
+                ) from e
             await pool.execute("INSERT INTO _migrations (name) VALUES ($1)", name)
             print(f"Applied: {name}")
         else:
@@ -220,5 +252,14 @@ async def _ensure_admin_password(pool: asyncpg.Pool) -> None:
         print(f"Admin flag set for {admin_email}.")
 
 
+def main() -> int:
+    try:
+        asyncio.run(run_migrations())
+    except MigrationError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
 if __name__ == "__main__":
-    asyncio.run(run_migrations())
+    sys.exit(main())

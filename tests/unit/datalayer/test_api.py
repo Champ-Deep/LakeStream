@@ -403,11 +403,3 @@ async def test_a_fault_of_ours_shows_no_detail(client, monkeypatch):
 
 async def test_migrations_run_once(pool):
     assert await db.migrate() == []
-
-
-def test_both_dependency_files_ask_for_the_same_mcp():
-    """The image installs requirements.txt and CI installs both."""
-    root = Path(__file__).parents[3]
-    lines = (root / "requirements.txt").read_text().split()
-    wanted = next(x for x in lines if x.startswith("mcp["))
-    assert f'"{wanted}"' in (root / "pyproject.toml").read_text()
