@@ -11,6 +11,7 @@ import asyncio
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import asyncpg
@@ -25,13 +26,20 @@ _lock = asyncio.Lock()
 
 
 class NotConfiguredError(RuntimeError):
-    """DATA_LAYER_DATABASE_URL is not set."""
+    """DATA_LAYER_DATABASE_URL is not set, or is not an address."""
 
 
 def database_url() -> str:
     url = get_settings().data_layer_database_url
     if not url:
         raise NotConfiguredError("DATA_LAYER_DATABASE_URL is not set")
+    try:
+        for host in urlsplit(url).netloc.rpartition("@")[2].split(","):  # Postgres takes several
+            _ = urlsplit(f"//{host}").port
+    except ValueError:
+        raise NotConfiguredError(
+            "DATA_LAYER_DATABASE_URL is not a valid address. Write special characters in the user "
+            "name and password in their coded form, such as %2F for / and %23 for #.") from None
     return url.replace("postgres://", "postgresql://", 1)
 
 
@@ -88,4 +96,7 @@ async def write_audit(db: Any, **row: Any) -> UUID:
 
 
 if __name__ == "__main__":
-    print("Applied:", ", ".join(asyncio.run(migrate())) or "nothing new")
+    try:
+        print("Applied:", ", ".join(asyncio.run(migrate())) or "nothing new")
+    except NotConfiguredError as e:
+        raise SystemExit(f"ERROR: {e}") from None
