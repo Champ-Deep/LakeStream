@@ -281,7 +281,13 @@ def test_a_name_in_a_section_leads_to_its_own_page():
     ("Go", "Let us go on", False), ("Go", "Go | Languages", True), ("http", "http 1.7.0", True),
     ("Basic plan", "Plan", False), ("Basic yearly plan", "Plans", False),
     ("Team plan", "Basic plan", False), ("John V. Roos", "John Roos Bio | Company", True),
-    ("A Light in the ...", "A Light in the Attic | Books", True), ("httpx library", "httpx", True)])
+    ("A Light in the ...", "A Light in the Attic | Books", True), ("httpx 1.2", "httpx", True),
+    ("Salesforce Starter", "Login | Salesforce", False), ("Acme Basic", "Sign in | Acme", False),
+    ("Acme Basic", "All plans - Acme", False), ("Acme Basic", "Basic - Acme", True),
+    ("iPhone 15 Pro", "iPhone 16 Pro", False), ("iPhone 15 Pro", "iPhone 15 Pro | Shop", True),
+    ("Model 3", "Model S", False), ("Model 3", "Model 3", True),
+    ("Ada Lovelace", "Countess Ada Lovelace, PhD", True), ("Lovelace, Ada", "Ada Lovelace", True),
+    ("C", "C | Languages", True)])
 def test_whose_page_it_is(name, title, ours):
     page = read(f"<title>{title}</title><p>{name}</p>", LIST)
     assert mapping._is_about(name, page, name) is ours

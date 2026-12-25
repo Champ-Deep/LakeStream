@@ -391,8 +391,9 @@ async def test_a_lookup_the_service_died_in_is_picked_up_again(pool, client, cap
     await pool.execute("UPDATE lookups SET status = 'running'")
     await aged(pool, "5 minutes")
     fake.answer = good
-    assert (await look(client, "k2")).json()["id"] == first
-    assert (await left(client))["spent_usd"] == 0.02
+    again = (await look(client, "k2")).json()
+    # Not today's sum: just after midnight, five minutes ago was yesterday.
+    assert (again["id"], again["cost_usd"]) == (first, 0.02)
 
 
 async def test_the_same_question_at_the_same_time_is_paid_once(client, cap, fake):

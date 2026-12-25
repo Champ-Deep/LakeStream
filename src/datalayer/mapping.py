@@ -544,25 +544,29 @@ def own_page(row: Row, first: str, page: Page) -> str | None:
 def _is_about(name: str, page: Page, text: str) -> bool:
     """Whether the page behind a row is that of the row's thing.
 
-    A page that only mentions it, such as a sign-in page or a list of all plans, is not.
+    A page that only mentions it, such as a sign-in page or a list of all plans, is not. Nor is
+    one with half of the name, which can be the site's own: "Sign in | Acme" for "Acme Basic".
     """
-    def words(said: str) -> list[str]:
+    def words(said: str) -> tuple[set[str], set[str], str]:
+        """The words, what tells one model from the next, and the first word."""
         every = re.findall(r"\w+", said.lower())
-        return [w for w in every if len(w) > 1 and not w.isdigit()] or every
+        marks = {w for w in every if len(w) == 1 or w.isdigit()}
+        kept = [w for w in every if w not in marks] or every
+        return set(kept), marks, kept[0] if kept else ""
 
-    asked, subjects = words(name), [c.value for c in _subjects(page)]
+    asked, own, _ = words(name)
+    subjects = [c.value for c in _subjects(page)]
     if not subjects:
         return len(asked) > 1 and _alike_text(name) in _alike_text(text)
     for subject in subjects:
         # "Ada Lovelace | Our people", "http 1.7.0", "The Works of Ada: A Biography"
         for part in [subject, *re.split(r"\s+[|\u00b7\u2022\u2013\u2014-]\s+|:\s", subject)]:
-            said = words(part)
-            both = len(set(asked) & set(said))
-            if len(asked) == 1:
-                if said[:1] == asked:
-                    return True
-            elif both >= 0.8 * min(len(set(asked)), len(set(said))) and (
-                    2 * both > len(set(asked)) or said[:1] == asked[:1]):
+            said, marks, first = words(part)
+            if own and marks and not own <= marks:
+                continue  # an iPhone 16 is not the iPhone 15
+            both = len(asked & said)
+            if first in asked if len(asked) == 1 else (
+                    both >= 0.8 * min(len(asked), len(said)) and 2 * both > len(asked)):
                 return True
     return False
 
