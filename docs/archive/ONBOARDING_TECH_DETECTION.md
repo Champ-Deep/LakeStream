@@ -2,7 +2,7 @@
 
 Welcome! This doc explains this codebase — nicknamed **LakeStream** — from scratch. It assumes no prior knowledge of the project, and only light familiarity with web development in general. Jargon is defined the first time it's used.
 
-If you just want the "official" quick-start commands, see [README.md](README.md). This doc instead focuses on **understanding how the pieces fit together**, with a deep dive into one feature — technology-stack detection — as a worked example of "how this codebase actually thinks."
+If you just want the "official" quick-start commands, see [README.md](../../README.md). This doc instead focuses on **understanding how the pieces fit together**, with a deep dive into one feature — technology-stack detection — as a worked example of "how this codebase actually thinks."
 
 ---
 
@@ -52,7 +52,7 @@ It auto-escalates: only pays the cost of a heavier tier when a lighter one fails
 
 ## 3. Running it locally (short version)
 
-Full details live in [README.md](README.md) and [V2_LOCAL_TESTING.md](V2_LOCAL_TESTING.md) — this is just enough to get oriented. All commands below are `Makefile` targets, run from the repo root:
+Full details live in [README.md](../../README.md) and [V2_LOCAL_TESTING.md](V2_LOCAL_TESTING.md) — this is just enough to get oriented. All commands below are `Makefile` targets, run from the repo root:
 
 | Command | What it does |
 |---|---|
@@ -212,9 +212,9 @@ A companion script, `scripts/validate_tech_stack.py`, independently double-check
 
 This doc intentionally doesn't duplicate everything — for more detail, see:
 
-- [README.md](README.md) — full quick-start, API endpoint list, use-case examples
-- [docs/API.md](docs/API.md) — API reference
-- [docs/SOP.md](docs/SOP.md) — how to use the web dashboard UI day-to-day (aimed at non-engineers)
+- [README.md](../../README.md) — full quick-start, API endpoint list, use-case examples
+- [docs/API.md](../API.md) — API reference
+- [docs/SOP.md](../SOP.md) — how to use the web dashboard UI day-to-day (aimed at non-engineers)
 - [V2_LOCAL_TESTING.md](V2_LOCAL_TESTING.md) — full local dev setup, feature flags, auth modes, the dev tunnel
 - [INTERN_HANDOFF_100_TEST.md](INTERN_HANDOFF_100_TEST.md) — a deeper walkthrough of the enrichment pipeline and how it connects to an external orchestrator project
 

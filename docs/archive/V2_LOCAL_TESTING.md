@@ -167,7 +167,7 @@ Inbound protection: every `/api/*` call is rate-limited per key
 
 `POST /api/tech` (single), `POST /api/tech/bulk` (concurrent), and the
 **`/tech` frontend page** all run the same engine. Full detail in
-[`docs/TECH_CATALOG.md`](docs/TECH_CATALOG.md).
+[`docs/TECH_CATALOG.md`](../TECH_CATALOG.md).
 
 **Regex catalog extracts; the LLM only judges.** Detection is deterministic.
 The judge (opt-in via `ENABLE_TECH_JUDGE=true` or `{"judge":true}`) reviews
