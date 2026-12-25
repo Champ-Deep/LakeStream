@@ -108,6 +108,12 @@ async def _connect(database_url: str) -> asyncpg.Connection:
                     f"({type(e).__name__}). Check DATABASE_URL and that the database runs."
                 ) from e
             await asyncio.sleep(1)
+        except ValueError:
+            # Its text can hold a part of the password, so it is not passed on.
+            raise MigrationError(
+                "DATABASE_URL is not a valid address. Write special characters in the user "
+                "name and password in their coded form, such as %2F for / and %23 for #."
+            ) from None
         except asyncpg.PostgresError as e:
             raise MigrationError(f"The database refused the connection: {e}") from e
 

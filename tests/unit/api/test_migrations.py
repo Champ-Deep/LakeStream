@@ -3,6 +3,7 @@
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -48,6 +49,18 @@ async def test_a_database_that_never_answers_is_named(monkeypatch):
     with pytest.raises(migrate.MigrationError, match="did not answer") as e:
         await migrate.run_migrations()
     assert "not-shown" not in str(e.value)
+
+
+@pytest.mark.parametrize("password", ["not/shown", "not#shown", "not?shown", "not[shown"])
+def test_a_wrong_address_shows_no_password(password):
+    """The whole output counts: Python also prints the errors behind an error."""
+    env = {**os.environ, "PYTHONPATH": str(ROOT),
+           "DATABASE_URL": f"postgresql://lake:{password}@127.0.0.1:1/lake"}
+    got = subprocess.run([sys.executable, "-c", (
+        "import asyncio; from src.db import migrate; migrate._WAIT_SECONDS = 0; "
+        "asyncio.run(migrate.run_migrations())")], env=env, capture_output=True, text=True)
+    assert got.returncode == 1 and "DATABASE_URL" in got.stderr
+    assert "not" not in got.stderr.replace("is not a valid", "").replace("did not answer", "")
 
 
 async def test_a_database_that_starts_late_is_waited_for(monkeypatch):
