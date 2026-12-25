@@ -31,9 +31,20 @@ has 20 books. **Go on to the next page of a list** is on already.
 
 Select **Start collecting**. In our test, 100 books from 5 pages took about half a minute after the start.
 
+### When the list does not say everything
+
+The list has the title and the price of a book. Its UPC and description stand only on the book's own
+page. Add those columns and tick **Open the page behind each row**: LakeStream reads the list, then
+opens the page of each book and fills what is still empty. What the list said stays as it was.
+
+Each book is one more page to read, so set **Most pages** above **Most rows**. The limits start at 50
+rows and 60 pages. On a site that needs the language model for each page, a page can take
+from a few seconds to a minute.
+
 ## 3. Check a few values
 
-Select a price. You see the words it was read from and the page. Do this for a few rows in different
+Select a price. You see the words it was read from and the page, which is the book's own page for
+values that came from there. Do this for a few rows in different
 places before you use the table. LakeStream drops values that are not on the page, but it can still
 take one from the wrong column.
 
@@ -65,6 +76,7 @@ The practice site never changes, so for this picture we altered three of the sto
 | --- | --- |
 | The site does not let us read it | The site refuses programs. Look for the same data on another site, or ask its owner. |
 | Nothing on it fits your columns | Give the address of the list itself, not the home page, or use the words the page uses. |
+| It is about something else than the row that leads to it | The link led to another page, such as a sign-in page. The row keeps its other values. |
 | Reading pages like this is not available right now | The server has no language model. Its admin can connect one. |
 
 Before you collect from a site, read its terms. Lists with people's names and addresses fall under

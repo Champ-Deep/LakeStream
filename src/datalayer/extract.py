@@ -23,6 +23,7 @@ from selectolax.parser import HTMLParser, Node
 
 MAX_KEYS = 30
 MAX_GROUPS = 6
+MIN_MAIN_TEXT = 200
 MAX_VALUE = 1_000
 MAX_QUOTE = 400
 MAX_BLOCKS = 1_000
@@ -552,6 +553,9 @@ class Page:
     next_url: str | None
     # How many rows the tables have, for each set of columns. Not all of them are in groups.
     sizes: Counter[tuple[str, ...]] = field(default_factory=Counter)
+    # Addresses that the site asks programs not to follow.
+    not_to_follow: set[str] = field(default_factory=set)
+    main_text: Cell | None = None  # the longest text, such as a biography
 
 
 def _filters(tree: HTMLParser) -> list[Node]:
@@ -581,12 +585,34 @@ def _filters(tree: HTMLParser) -> list[Node]:
     return found
 
 
+def _asks_consent(node: Node | None) -> bool:
+    """Whether it stands in a cookie notice, which on a short page is the longest text."""
+    while node is not None and node.tag != "body":
+        if re.search("cookie|consent", f"{node.attributes.get('id')} "
+                     f"{node.attributes.get('class')}", re.IGNORECASE):
+            return True
+        node = node.parent
+    return False
+
+
+def _main_text(tree: HTMLParser) -> str:
+    """The longest run of paragraphs in one place, such as a biography or a description."""
+    runs: dict[int, list[str]] = {}
+    for p in tree.css("p"):
+        if p.parent is not None and not _asks_consent(p) and (text := _all_text(p)):
+            runs.setdefault(p.parent.mem_id, []).append(text)
+    text = max((" ".join(run) for run in runs.values()), key=len, default="")
+    return text if len(text) >= MIN_MAIN_TEXT else ""
+
+
 def read(html: str, url: str) -> Page:
     """Everything on a page that already looks like data."""
     tree = HTMLParser(html)
     base_tag = tree.css_first("base[href]")
     base = (_link(base_tag.attributes.get("href") or "", url) if base_tag else None) or url
     next_url = _next_link(tree, base, url)
+    not_to_follow = {to for a in tree.css('a[rel~="nofollow"]')
+                     if (to := _link(a.attributes.get("href") or "", base))}
     data = _page_data(tree, base)
     about_it: dict[str, Cell] = {}
     for tag, name in (("title", "page title"), ("h1", "main heading")):
@@ -604,6 +630,8 @@ def read(html: str, url: str) -> Page:
     subject = about_it.get("main heading") or about_it.get("page title")
     for key, cell in _subject_data(data, subject, urlsplit(url).path).items():
         about_it.setdefault(key, cell)
+    text = _main_text(tree)
+    main_text = Cell(_cut(text, MAX_VALUE), _cut(text, MAX_QUOTE)) if text else None
     tables = _tables(tree, base)
     facts = _merged(
         [g for g in tables if g.kind == "facts"] + _definition_lists(tree, base), subject)
@@ -617,7 +645,7 @@ def read(html: str, url: str) -> Page:
     many = [g for _, g in data if len(g.rows) > 1]
     groups = (many[:2] + tables + _lists(tree, base))[:MAX_GROUPS]
     return Page(groups, [Group("facts", [row]) for row in (about_it, facts) if row], next_url,
-                sizes)
+                sizes, not_to_follow, main_text)
 
 
 def _tokens(text: str) -> set[str]:

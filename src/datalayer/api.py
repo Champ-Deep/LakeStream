@@ -292,6 +292,7 @@ class DatasetCreate(DatasetPlan):
     searches: Annotated[list[SearchText], Field(max_length=10)] = []
     one_row_per_page: bool = False
     follow_pages: bool = True
+    open_rows: bool = False
     max_pages: Annotated[int, Field(ge=1, le=200)] = 20
     max_rows: Annotated[int, Field(ge=1, le=2000)] = 200
 

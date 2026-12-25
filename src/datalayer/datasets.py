@@ -44,7 +44,8 @@ def _view(row: Any) -> dict[str, Any]:
     return {
         "id": str(row["id"]), "name": row["name"], "task": row["task"], "columns": row["columns"],
         "searches": list(row["searches"]), "one_row_per_page": row["one_row_per_page"],
-        "follow_pages": row["follow_pages"], "max_pages": row["max_pages"],
+        "follow_pages": row["follow_pages"], "open_rows": row["open_rows"],
+        "max_pages": row["max_pages"],
         "max_rows": row["max_rows"], "status": row["status"], "problem": row["problem"],
         "limit_reached": row["limit_reached"], "pages": row["pages"],
         "pages_read": row["pages_read"], "pages_failed": row["pages_failed"],
@@ -194,11 +195,12 @@ async def create(
                            "same time", retry_after=60)
         dataset_id = await conn.fetchval(
             "INSERT INTO datasets (product, key_id, idempotency_key, body_hash, name, task, "
-            "columns, searches, one_row_per_page, follow_pages, max_pages, max_rows) VALUES "
-            "($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id",
+            "columns, searches, one_row_per_page, follow_pages, max_pages, max_rows, open_rows) "
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id",
             key.product, key.id, idempotency_key, body_hash, asked["name"], asked["task"],
             asked["columns"], asked["searches"], asked["one_row_per_page"],
-            asked["follow_pages"], asked["max_pages"], asked["max_rows"])
+            asked["follow_pages"], asked["max_pages"], asked["max_rows"],
+            asked["open_rows"])
         await add_pages(conn, dataset_id, urls, "given")
         await write_audit(
             conn, actor_type=actor_type, actor_id=key.product, key_id=key.id,
@@ -222,8 +224,11 @@ async def add_pages(conn: Any, dataset_id: UUID, urls: list[str], found_by: str)
     await conn.executemany(
         "INSERT INTO dataset_pages (dataset_id, url, url_hash, found_by) VALUES ($1, $2, $3, $4) "
         "ON CONFLICT DO NOTHING",
-        [(dataset_id, u, key_hash(re.sub(r"^https?://(www\.)?", "", u).rstrip("/")), found_by)
-         for u in urls])
+        [(dataset_id, u, url_hash(u), found_by) for u in urls])
+
+
+def url_hash(url: str) -> str:
+    return key_hash(re.sub(r"^https?://(www\.)?", "", url).rstrip("/"))
 
 
 # --- read and cancel ----------------------------------------------------------------

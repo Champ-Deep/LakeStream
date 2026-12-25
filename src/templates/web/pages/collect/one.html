@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ name }} - LakeStream{% endblock %}
 {% block content %}
-<script src="/static/js/collect.js?v=3"></script>
+<script src="/static/js/collect.js?v=5"></script>
 <div x-data="collectOne({{ id | tojson | forceescape }})" @keydown.escape.window="close()">
   <a href="/collect" class="-ml-2 inline-flex min-h-[2.75rem] items-center gap-1.5 px-2 text-sm text-slate-500 hover:text-navy dark:text-gray-400 dark:hover:text-white"><i data-lucide="arrow-left" class="h-4 w-4"></i> Collections</a>
 
@@ -83,7 +83,7 @@
               <template x-for="column in names()" :key="column">
                 <td class="min-w-[8rem] max-w-[26rem] p-0"><button type="button" x-show="row.cells[column]" @click="open(row, column, $el)"
                   class="block w-full px-4 py-3 text-left hover:bg-slate-100 dark:hover:bg-gray-800"><span class="line-clamp-3 break-words" x-text="row.cells[column]?.value"></span></button>
-                  <span x-show="!row.cells[column]" class="block px-4 py-3 text-slate-400" title="Not on the page">&middot;<span class="sr-only">Not on the page</span></span></td>
+                  <span x-show="!row.cells[column]" class="block px-4 py-3 text-slate-400" :title="gap()">&middot;<span class="sr-only" x-text="gap()"></span></span></td>
               </template>
               <td class="px-4 py-3"><a :href="row.source_url" target="_blank" rel="noopener noreferrer nofollow" class="whitespace-nowrap text-slate-500 underline decoration-slate-300 underline-offset-4 hover:decoration-current dark:text-gray-400" x-text="host(row.source_url)"></a></td>
             </tr>
@@ -169,7 +169,7 @@
       <p class="mt-6 text-sm font-semibold">The words on the page</p>
       <blockquote class="mt-2 break-words rounded-lg bg-slate-100 p-4 text-sm leading-relaxed dark:bg-gray-800" x-html="proof()"></blockquote>
       <p class="mt-6 text-sm font-semibold">The page</p>
-      <a :href="cell?.row.source_url" target="_blank" rel="noopener noreferrer nofollow" class="mt-1 block break-all text-sm underline decoration-slate-300 underline-offset-4 hover:decoration-current" x-text="cell?.row.source_url"></a>
+      <a :href="cell?.source_url ?? cell?.row.source_url" target="_blank" rel="noopener noreferrer nofollow" class="mt-1 block break-all text-sm underline decoration-slate-300 underline-offset-4 hover:decoration-current" x-text="cell?.source_url ?? cell?.row.source_url"></a>
       <p class="mt-2 text-sm text-slate-500 dark:text-gray-400" x-text="cell?.row.fetched_at ? `Read on ${when(cell.row.fetched_at)}` : ''"></p>
     </div>
   </div>

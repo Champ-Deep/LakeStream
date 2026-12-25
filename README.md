@@ -49,6 +49,7 @@ its page, and `/pages` says what happened on every page. To do the same in a bro
 - **Shows its source.** A value whose words are not on the page is dropped, so a model cannot make
   one up. It can still pick the wrong column, which is why the words are there to check.
 - **Follows lists** to page 2, 3 and so on, up to the limits you set.
+- **Opens the page behind each row**, when you ask for it, and fills the columns that the list leaves out.
 - **Watches.** The same pages again every day, week or month, with a list of new, changed and gone rows.
 - **Says why a page is missing**, for example that the site refused, instead of leaving a gap.
 - **Works with your tools.** Excel and CSV with the source of each value, a [REST API](openapi.yaml), and an

@@ -276,8 +276,9 @@ TOOLS = {
     "create_dataset": Tool(
         "Build a dataset from web pages",
         "Read many public web pages into one table. Give the columns, the first one naming what "
-        "a row is about, and urls, searches or both. It runs in the background: check it with "
-        "get_dataset." + _ASK_FIRST,
+        "a row is about, and urls, searches or both. With open_rows it also opens the "
+        "page behind each row, for columns that a list does not show. It runs in the background: "
+        "check it with get_dataset." + _ASK_FIRST,
         "datasets:write", _Dataset, _create_dataset, writes=True, web=True),
     "list_datasets": Tool(
         "List datasets", "The product's datasets, newest first.",

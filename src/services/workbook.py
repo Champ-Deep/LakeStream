@@ -108,7 +108,9 @@ def build(names: list[str], rows: list[dict[str, Any]]) -> bytes:
             if not cell:
                 continue
             proof.cell(line, 1, r)
-            for i, text in enumerate((name, cell["value"], cell["quote"], row["source_url"]), 2):
+            # A value from the page behind the row stands on that page, not on the list.
+            at_page = cell.get("source_url") or row["source_url"]
+            for i, text in enumerate((name, cell["value"], cell["quote"], at_page), 2):
                 _write(proof.cell(line, i), text)
                 proof.cell(line, i).alignment = top
             line += 1

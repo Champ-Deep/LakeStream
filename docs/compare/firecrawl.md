@@ -19,7 +19,7 @@ with LakeStream.
 | | LakeStream | Firecrawl on your own server |
 | --- | --- | --- |
 | You ask with | A sentence, or columns and addresses | An address, and the format you want |
-| You get | A table with rows from all pages | One result for each page: Markdown, HTML, or JSON with a model connected |
+| You get | A table with rows from all pages, and on request also from [the page behind each row](../DATA_LAYER.md#datasets) | One result for each page: Markdown, HTML, or JSON with a model connected |
 | Source of a value | The words around it and the page, for every value | The page's address and its Markdown |
 | The same pages again on a schedule | Yes, with new, changed and gone rows | Not named in its self-hosting pages |
 | Screens | A web app to ask, check and download | An API. The dashboard is part of Firecrawl Cloud |

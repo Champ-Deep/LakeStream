@@ -80,7 +80,10 @@ def _differing(before: Seen, after: Seen, columns: list[str]) -> list[str]:
         old, new = before.value(column), after.value(column)
         if not new or old == new:
             continue
-        if old and BY_MODEL in (before.found_in, after.found_in) and _within(old, new):
+        # A value from the page behind a row can also be the model's, which its cell does not say.
+        wording = BY_MODEL in (before.found_in, after.found_in) or "source_url" in (
+            after.cells[column] or {})
+        if old and wording and _within(old, new):
             continue
         changed.append(column)
     return changed

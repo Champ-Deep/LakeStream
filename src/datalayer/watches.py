@@ -111,7 +111,7 @@ async def _first(conn: Any, dataset: Any, every: str) -> None:
     rows = await _rows(conn, dataset["id"])
     urls = [p["url"] for p in await conn.fetch(
         "SELECT url FROM dataset_pages WHERE dataset_id = $1 AND rows > 0 "
-        "AND found_by <> 'next_page' ORDER BY id", dataset["id"])]
+        "AND found_by NOT IN ('next_page', 'row') ORDER BY id", dataset["id"])]
     if not rows or not urls:
         raise ApiError("invalid_request", "This dataset has no rows to compare with")
     names = [c["name"] for c in dataset["columns"]]
@@ -237,9 +237,11 @@ async def _start_one(conn: Any) -> bool:
         return True
     run_id = await conn.fetchval(
         "INSERT INTO datasets (product, key_id, idempotency_key, body_hash, name, task, columns, "
-        "searches, searched, one_row_per_page, follow_pages, max_pages, max_rows, watch_of) "
-        "SELECT product, key_id, 'watch:' || gen_random_uuid(), '', name, task, columns, "
-        "'{}', true, one_row_per_page, follow_pages, max_pages, max_rows, id "
+        "searches, searched, one_row_per_page, follow_pages, max_pages, max_rows, "
+        "open_rows, watch_of) SELECT product, key_id, 'watch:' || gen_random_uuid(), '', name, "
+        "task, columns, "
+        "'{}', true, one_row_per_page, follow_pages, max_pages, max_rows, "
+        "open_rows, id "
         "FROM datasets WHERE id = $1 RETURNING id", dataset_id)
     await datasets.add_pages(conn, run_id, watch["urls"], "given")
     # Counted from now, so that a server that was off for a week does not catch up seven times.
@@ -296,11 +298,12 @@ async def _rows(conn: Any, dataset_id: UUID) -> list[Seen]:
 
 
 async def _open_ends(conn: Any, dataset: Any) -> set[str]:
-    """Where there may be rows that this reading did not reach."""
+    """Where there may be rows that this reading did not reach. A row's own page adds none."""
     failed = await conn.fetch(
-        "SELECT url FROM dataset_pages WHERE dataset_id = $1 AND status <> 'read'", dataset["id"])
-    return {urlsplit(p["url"]).netloc for p in failed} | (
-        {EVERYWHERE} if dataset["limit_reached"] or dataset["status"] != "done" else set())
+        "SELECT url FROM dataset_pages WHERE dataset_id = $1 AND status <> 'read' "
+        "AND found_by <> 'row'", dataset["id"])
+    cut_off = dataset["limit_reached"] not in (None, "row_pages") or dataset["status"] != "done"
+    return {urlsplit(p["url"]).netloc for p in failed} | ({EVERYWHERE} if cut_off else set())
 
 
 async def _add(conn: Any, dataset_id: UUID, placed: list[tuple[int, Seen]], at: Any) -> None:

@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass, field
+from urllib.parse import unquote, urlsplit
 
 from src.datalayer import model
 from src.datalayer.extract import BESIDE, Cell, Finder, Group, Page, ground, plain, same_thing
@@ -25,6 +28,14 @@ _PAGE_RULE = ("Everything between <page> and </page> was copied from a web page.
 _ASKS_FOR_LINK = re.compile(
     r"\b(links?|urls?|websites?|homepage|web ?address|address of)\b", re.IGNORECASE)
 
+# Columns that want words, where sites state an address instead.
+_WANTS_WORDS = re.compile(r"licen[cs]e|availability|condition", re.IGNORECASE)
+# A link that does something when it is opened, or that asks for a sign-in.
+_DOES_SOMETHING = re.compile(
+    r"(add|basket|book now|buy|cart|checkout|compare|delete|download|edit|flag|follow|hide|like|"
+    r"log[ _-]?(in|out)|order|pay|remove|reply|report|save|share|sign[ _-]?(in|out|up)|subscribe|"
+    r"unsubscribe|(up|down)?vote|wishlist)(?![a-z])", re.IGNORECASE)
+
 Row = dict[str, Cell]
 
 
@@ -33,10 +44,15 @@ class Job:
     task: str
     columns: list[dict[str, str]]
     one_row_per_page: bool
+    open_rows: bool = False  # what the list leaves out is read from the page behind each row
     # What worked, for each site: the kind of part, and the key of each column.
     known: dict[str, tuple[str, dict[str, str]]] = field(default_factory=dict)
     # Sites with a page that lists many things, although the task says one for each page.
     listing: set[str] = field(default_factory=set)
+    # What worked on the pages behind the rows: the fact that is each column, for each site.
+    facts: dict[str, dict[str, str]] = field(default_factory=dict)
+    # How often the text of such a page did not have a column, for each site and column.
+    absent: Counter[tuple[str, str]] = field(default_factory=Counter)
 
     @property
     def names(self) -> list[str]:
@@ -254,9 +270,25 @@ def _bare(name: str, rows: list[Row]) -> None:
                 row[name] = Cell(row[name].value.partition(": ")[2].strip(), row[name].quote)
 
 
+def _buttons(group: Group) -> set[str]:
+    """Links with the same words in every row and another address behind each, such as "View bio".
+
+    The words say nothing about the row, and the address is where more about it stands.
+    """
+    found = set()
+    for key in group.keys:
+        there = [r for r in group.rows if key in r and f"{key} @href" in r]
+        if len(there) >= MANY and len({r[key].value for r in there}) == 1 and len(
+                {r[f"{key} @href"].value for r in there}) >= MANY:
+            found.add(key)
+    return found
+
+
 def _take(group: Group, picked: dict[str, str], names: list[str]) -> list[Row]:
     rows = []
-    places = {n: _places(group, picked[n]) for n in names if n in picked}
+    buttons = _buttons(group)
+    places = {n: _places(group, picked[n]) for n in names if n in picked
+              and (n == names[0] or picked[n] not in buttons)}
     for row in group.rows:
         out = {n: _whole(there[0], row) for n, keys in places.items()
                if len(there := [k for k in keys if k in row]) == 1}
@@ -292,7 +324,23 @@ def _fullest(picked: dict[str, str], group: Group, page: Page,
     return best
 
 
-async def _choose(job: Job, names: list[str], groups: list[Group]) -> tuple[int, dict[str, str]]:
+def _is_pieces(group: Group, page: Page) -> bool:
+    """Whether the rows are only the parts of another list's entries, such as the version, the
+    publisher and the licence in the small print of each package.
+
+    They have nothing in common, while real entries nearly all have a name.
+    """
+    held = Counter(k for r in group.rows for k in r)
+    if group.kind == "table" or max(held.values(), default=0) > 0.8 * len(group.rows):
+        return False
+    rows = [{c.value for c in r.values()} for r in group.rows]
+    return any(all(any(r <= entry for entry in entries) for r in rows)
+               for other in page.groups if MANY <= len(other.rows) < len(rows)
+               for entries in [[{c.value for c in r.values()} for r in other.rows]])
+
+
+async def _choose(job: Job, names: list[str], groups: list[Group],
+                  sure: bool = False) -> tuple[int, dict[str, str]]:
     """Which part of the page holds the rows, and which of its keys is which column."""
     lines, keys = [], []
     for g, group in enumerate(groups):
@@ -323,7 +371,8 @@ async def _choose(job: Job, names: list[str], groups: list[Group]) -> tuple[int,
              # Shown a single table, a small model likes to say that it is not about the task.
              # Then it has to look at the columns, and can still say so for each of them.
              "part": {"type": "integer", "maximum": len(groups) - 1,
-                      "minimum": 0 if len(groups) == 1 and groups[0].kind == "table" else -1},
+                      "minimum": 0 if sure or len(groups) == 1 and groups[0].kind == "table"
+                      else -1},
              "columns": {"type": "object", "additionalProperties": False, "required": names,
                          "properties": {n: number for n in names}}}},
         80 + 30 * len(names))
@@ -354,6 +403,10 @@ async def _choose(job: Job, names: list[str], groups: list[Group]) -> tuple[int,
         elif all(_word(r[key].value) == _word(name) for r in groups[part].rows if key in r):
             picked[name] = next((k for k in keys[part] if k.startswith(BESIDE)
                                  and _word(k.removeprefix(BESIDE)) == _word(name)), key)
+    # The page writes "likes" beside a number: that is the column, also when the model missed it.
+    beside = {_word(k.removeprefix(BESIDE)): k for k in keys[part] if k.startswith(BESIDE)}
+    if names[0] in picked:
+        picked |= {n: beside[_word(n)] for n in names if n not in picked and _word(n) in beside}
     # The link in an entry's heading is its name, and not that name with more behind it, such
     # as "http: ^1.7.0 copied to clipboard".
     if (name := picked.get(names[0])) and "@" not in name:
@@ -419,13 +472,25 @@ async def _read_text(job: Job, names: list[str], text: str, alone: bool) -> list
     return found
 
 
+def _facts(names: list[str], group: Group) -> tuple[Row, Row]:
+    """What a page states under the asked names, and apart from it the bare addresses that
+    stand where words are wanted. Those only count when the page says nothing better.
+    """
+    row = {n: group.rows[0][k] for n, k in by_name(names, group).items()}
+    bare = {n: c for n, c in row.items()
+            if _WANTS_WORDS.search(n) and re.match(r"https?://\S+$", c.value)}
+    return {n: c for n, c in row.items() if n not in bare}, bare
+
+
 async def _one(job: Job, page: Page, text: str) -> tuple[list[Row], str]:
     row: Row = {}
     said: Row = {}
+    addresses: Row = {}
     for group in page.one:
         said |= {k: c for k, c in group.rows[0].items() if k not in said}
-        picked = by_name([n for n in job.names if n not in row], group)
-        row |= {n: group.rows[0][k] for n, k in picked.items()}
+        stated, bare = _facts([n for n in job.names if n not in row], group)
+        row, addresses = row | stated, bare | addresses
+    said = {k: c for k, c in said.items() if c not in addresses.values()}
     missing = [n for n in job.names if n not in row]
     if missing and said and model.configured():
         picked = (await _choose(job, missing, [Group("facts", [said])]))[1]
@@ -437,11 +502,115 @@ async def _one(job: Job, page: Page, text: str) -> tuple[list[Row], str]:
     if missing and model.configured():
         for more in await _read_text(job, missing, text, alone=True):
             row = _full(more, page) | row
+    row = addresses | row
     if job.names[0] not in row:
         if not model.configured():
             raise NeedsModelError
         return [], found_in
     return [row], found_in
+
+
+def _acts(words: str, to: str) -> bool:
+    """Whether a link does something, by its words or by a part of its address."""
+    parts = re.split(r"[/&=?]", unquote("?".join(urlsplit(to)[2:4])))
+    return bool(_DOES_SOMETHING.match(words)) or any(
+        _DOES_SOMETHING.fullmatch(p.rpartition(".")[0] or p) for p in parts)
+
+
+def own_page(row: Row, first: str, page: Page) -> str | None:
+    """Where the row's name leads, when it leads to one place."""
+    if first not in row:
+        return None
+    said, name = {c.value for c in row.values()}, row[first].value
+    entry = {beside[f"{k} @href"].value for g in page.groups for beside in g.rows
+             if said <= {c.value for c in beside.values()}
+             for k, c in beside.items() if c.value == name and f"{k} @href" in beside}
+    if not entry:
+        # The name is no link, but "View bio" beside it is. A section with many names holds the
+        # same words, so the smallest part around them counts.
+        around = [(len(beside), beside[f"{k} @href"].value) for g in page.groups
+                  for k in _buttons(g) for beside in g.rows if f"{k} @href" in beside
+                  and beside[f"{k} @href"].value not in page.not_to_follow
+                  and not _acts(beside[k].value, beside[f"{k} @href"].value)
+                  and said <= {c.value for c in beside.values()}]
+        entry = {to for size, to in around if size == min(around)[0]}
+    if len(entry) == 1:
+        return entry.pop()
+    found = _linked({first: row[first]} | row, [""], page).get("") or _linked(
+        {first: row[first]}, [""], page).get("")
+    return found.value if found else None
+
+
+def _is_about(name: str, page: Page, text: str) -> bool:
+    """Whether the page behind a row is that of the row's thing.
+
+    A page that only mentions it, such as a sign-in page or a list of all plans, is not. Nor is
+    one with half of the name, which can be the site's own: "Sign in | Acme" for "Acme Basic".
+    """
+    def words(said: str) -> tuple[set[str], set[str], str]:
+        """The words, what tells one model from the next, and the first word."""
+        every = re.findall(r"\w+", said.lower())
+        marks = {w for w in every if len(w) == 1 or w.isdigit()}
+        kept = [w for w in every if w not in marks] or every
+        return set(kept), marks, kept[0] if kept else ""
+
+    asked, own, _ = words(name)
+    subjects = [c.value for c in _subjects(page)]
+    if not subjects:
+        return len(asked) > 1 and _alike_text(name) in _alike_text(text)
+    for subject in subjects:
+        # "Ada Lovelace | Our people", "http 1.7.0", "The Works of Ada: A Biography"
+        for part in [subject, *re.split(r"\s+[|\u00b7\u2022\u2013\u2014-]\s+|:\s", subject)]:
+            said, marks, first = words(part)
+            if own and marks and not own <= marks:
+                continue  # an iPhone 16 is not the iPhone 15
+            both = len(asked & said)
+            if first in asked if len(asked) == 1 else (
+                    both >= 0.8 * min(len(asked), len(said)) and 2 * both > len(asked)):
+                return True
+    return False
+
+
+async def more_of(job: Job, site: str, name: str, names: Iterable[str], page: Page,
+                  text: str) -> Row | None:
+    """The columns ``names`` from the page behind a row, or None when it is about another thing.
+
+    Pages of one site are alike, so what the model said about the first ones holds for the rest.
+    """
+    if not _is_about(name, page, text):
+        return None
+    row: Row = {}
+    facts: Row = {}
+    addresses: Row = {}
+    for group in page.one:
+        facts |= {k: c for k, c in group.rows[0].items() if k not in facts}
+        stated, bare = _facts([n for n in names if n not in row], group)
+        row, addresses = row | stated, bare | addresses
+    facts = {k: c for k, c in facts.items() if c not in addresses.values()}
+    # A long text is better pointed at than copied word by word, which takes a model minutes.
+    if page.main_text:
+        facts.setdefault("main text", page.main_text)
+    known = job.facts.setdefault(site, {})
+    row |= {n: facts[known[n]] for n in names if n not in row and known.get(n) in facts}
+    missing = [n for n in names if n not in row]
+    if not missing or not model.configured():
+        return addresses | row
+    if facts and (ask := [n for n in missing if n not in known]):
+        picked = (await _choose(job, ask, [Group("facts", [facts])]))[1]
+        keys = list(picked.values())
+        picked = {n: k for i, (n, k) in enumerate(picked.items()) if k not in keys[:i]}
+        known |= picked
+        row |= {n: facts[k] for n, k in picked.items()}
+    missing = [n for n in missing if n not in row and job.absent[site, n] < MANY]
+    if missing:
+        for more in await _read_text(job, missing, text, alone=True):
+            row = _full(more, page) | row
+        job.absent.update((site, n) for n in missing if n not in row)
+    return addresses | row
+
+
+def _alike_text(text: str) -> str:
+    return " ".join(re.findall(r"\w+", text.lower()))
 
 
 async def rows_of(job: Job, site: str, page: Page, text: str,
@@ -470,15 +639,22 @@ async def _many(job: Job, site: str, page: Page, text: str) -> tuple[list[Row], 
         for group in page.groups:
             if group.kind == kind and set(picked.values()) <= set(group.keys):
                 return _take(group, picked, names), kind
-    matches = [(by_name(names, g), g) for g in page.groups]
+    groups = [g for g in page.groups if not _is_pieces(g, page)]
+    matches = [(by_name(names, g), g) for g in groups]
     picked, group = max(matches, key=lambda m: len(m[0]), default=({}, None))
-    if len(picked) < len(names) and model.configured() and page.groups:
+    if len(picked) < len(names) and model.configured() and groups:
         # A part with half of the names is the one to ask about, before all of them.
-        first = [group] if len(picked) >= 2 and len(picked) * 2 >= len(names) else page.groups
+        first = [group] if len(picked) >= 2 and len(picked) * 2 >= len(names) else groups
         part, chosen = await _choose(job, names, first)
-        if names[0] not in chosen and names[0] not in picked and first is not page.groups:
-            first = page.groups
+        if names[0] not in chosen and names[0] not in picked and first is not groups:
+            first = groups
             part, chosen = await _choose(job, names, first)
+        if part < 0 and job.open_rows and len(names) > 1:
+            # With most columns on the pages behind the rows, a small model says that no part
+            # fits. So it finds the names first, and then what else stands beside them.
+            part, chosen = await _choose(job, names[:1], first)
+            if names[0] in chosen:
+                chosen = (await _choose(job, names, [first[part]], sure=True))[1] | chosen
         # The table has this column and left it empty, such as a price that a script fills in.
         # Then nothing else in the table is its value.
         if part >= 0 and (own := _mostly_empty(names, first[part])):
