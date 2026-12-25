@@ -175,14 +175,42 @@ def _belongs(row: Row, many: list[Row], page: Page) -> bool:
     return any(all(agree(c.value, r[n].value) for n, c in row.items() if n in r) for r in many)
 
 
+def awaited(names: list[str], page: Page) -> dict[tuple[str, ...], set[str]]:
+    """Asked columns that a table of the page has, but with a value in few rows or none.
+
+    Most often a script fills them in, such as a price in the reader's own currency.
+    """
+    def words(text: str) -> set[str]:
+        return set(re.findall(r"[^\W_]{3,}", text.lower()))
+
+    found: dict[tuple[str, ...], set[str]] = {}
+    for g in page.groups:
+        if g.kind == "table" and len(g.rows) >= MANY and (
+                empty := {n for c in g.blank for n in names if words(n) & words(c)}):
+            found.setdefault(g.names, set()).update(empty)
+    return found
+
+
+def is_fuller(names: list[str], page: Page, again: Page) -> bool:
+    """Whether ``again`` has a table of ``page`` with values where they were awaited.
+
+    Every table has to be there: a page that still loads can have a few finished rows. One or
+    two rows can come and go between two readings.
+    """
+    if any(again.sizes[table] < 0.9 * rows for table, rows in page.sizes.items()):
+        return False
+    before, after = awaited(names, page), awaited(names, again)
+    return any(
+        any(g.names == table for g in again.groups if g.kind == "table")
+        and after.get(table, set()) < empty for table, empty in before.items())
+
+
 def _mostly_empty(names: list[str], group: Group) -> dict[str, str]:
     """Columns that the table has under the asked name, but with a value in few rows or none.
 
-    One heading can stand over two columns, a logo and the name. Then the second has the values.
     The first of ``names`` is what a row is about, so it is never left empty.
     """
-    has = {_word(c): c for c in group.names
-           if c not in group.keys and not any(k.startswith(f"{c} #") for k in group.keys)}
+    has = {_word(c): c for c in group.blank}
     return {n: has[_word(n)] for n in names[1:] if _word(n) in has}
 
 
@@ -207,6 +235,25 @@ def _places(group: Group, key: str) -> list[str]:
                     and sorts(k) <= sorts(key)]
 
 
+def _bare(name: str, rows: list[Row]) -> None:
+    """Take off a label that the page repeats in every value of a column, such as "Downloads: ".
+
+    The quote keeps it. A label that says more than the column's name stays.
+    """
+    cells = [r[name] for r in rows if name in r]
+    parts = [c.value.partition(": ") for c in cells]
+    label = parts[0][0] if len(parts) >= MANY else ""
+    if not re.fullmatch(r"[^\W\d][^:]{0,30}", label) or not all(
+            p[0] == label and p[2].strip() for p in parts):
+        return
+    # "Total downloads" says no more than the column "Downloads". "Price from" does.
+    asked, said = (set(re.findall(r"\w+", t.lower())) for t in (name, label))
+    if asked & said and said - asked <= {"total", "number", "of", "all", "time"}:
+        for row in rows:
+            if name in row:
+                row[name] = Cell(row[name].value.partition(": ")[2].strip(), row[name].quote)
+
+
 def _take(group: Group, picked: dict[str, str], names: list[str]) -> list[Row]:
     rows = []
     places = {n: _places(group, picked[n]) for n in names if n in picked}
@@ -216,6 +263,8 @@ def _take(group: Group, picked: dict[str, str], names: list[str]) -> list[Row]:
         # A folder's listing starts with the way up, which is not one of its entries.
         if names[0] in out and out[names[0]].value not in ("..", "../", "Parent Directory"):
             rows.append(out)
+    for name in names:
+        _bare(name, rows)
     return rows
 
 

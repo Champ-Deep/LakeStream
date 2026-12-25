@@ -64,27 +64,34 @@ async def _learn_refusal(host: str, known: dict[str, Any]) -> None:
         await site_routes.learn(host, site_routes.CLOSED)
 
 
-async def _read_page(url: str, seconds: float) -> dict[str, Any]:
-    """Fetch a page the free ways, cheapest first. Never the paid proxy."""
+async def _read_page(url: str, seconds: float, browser: bool = False) -> dict[str, Any]:
+    """Fetch a page the free ways, cheapest first. Never the paid proxy.
+
+    ``browser`` starts with one, for a page whose script adds what a plain request lacks.
+    Such a read says nothing about the way that opens the site, so nothing is learned from it.
+    """
     from src.services.scraper import ScraperService
 
     nothing = {"title": None, "text": None, "status_code": None, "source": None, "html": ""}
     host = urlsplit(url).netloc
     known = await site_routes.start_for(host)
+    learn = not browser
+    if browser and "start" not in known:
+        known = known | {"start": ScrapingTier.PLAYWRIGHT}
     queue = stealth_fallback.watch_queue()
     try:
         async with _fetch_slots(), asyncio.timeout(seconds):
             got = await ScraperService().scrape(
                 url, proxy_available=False, keep_html=True, **known)
     except TimeoutError:
-        if queue.seconds < QUEUE_SECONDS:
+        if learn and queue.seconds < QUEUE_SECONDS:
             await _learn_refusal(host, known)
         return nothing | {"problem": "timeout"}
     status = got["status_code"] or None
     source = "hard" if got["engine"] else _SOURCES.get(got["tier_used"])
-    if got["blocked"] or known and status is None:
+    if learn and (got["blocked"] or known and status is None):
         await _learn_refusal(host, known)
-    elif status not in (None, 404, 410):
+    elif learn and status not in (None, 404, 410):
         await site_routes.learn(host, got["engine"] or source)
     seen = nothing | {"status_code": status, "source": source}
     if status is None:
@@ -107,8 +114,8 @@ async def _read_page(url: str, seconds: float) -> dict[str, Any]:
 _NOT_COUNTED = ("not_found", "unreachable")
 
 
-async def read_and_count(url: str, seconds: float) -> dict[str, Any]:
-    page = await _read_page(url, seconds)
+async def read_and_count(url: str, seconds: float, browser: bool = False) -> dict[str, Any]:
+    page = await _read_page(url, seconds, browser)
     if page["problem"] not in _NOT_COUNTED:
         # After a timeout the source is not known. The browser is the last and slow step.
         await count_call("page", page["source"] or "browser", page["problem"] is None)

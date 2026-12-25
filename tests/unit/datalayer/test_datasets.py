@@ -30,6 +30,7 @@ def web(monkeypatch):
 
     class Site:
         pages: dict = {}
+        scripted: dict = {}  # what a browser sees, where that is something else
         read: list = []
         wait = None
 
@@ -39,16 +40,19 @@ def web(monkeypatch):
             if Site.wait:
                 await Site.wait.wait()
             page = Site.pages.get(url, 0)
+            tier = ScrapingTier.PLAYWRIGHT if known.get("start") else ScrapingTier.LIGHTPANDA
+            if known.get("start"):
+                page = Site.scripted.get(url, page)
             return {"markdown": page if isinstance(page, str) else "", "metadata": {},
                     "status_code": 200 if isinstance(page, str) else page, "engine": None,
                     "blocked": page == 403, "html": page if isinstance(page, str) else "",
-                    "tier_used": ScrapingTier.LIGHTPANDA.value}
+                    "tier_used": tier.value}
 
     async def check(url):
         if "inside" in url:
             raise UnsafeURLError("private")
 
-    Site.pages, Site.read, Site.wait = {}, [], None
+    Site.pages, Site.scripted, Site.read, Site.wait = {}, {}, [], None
     monkeypatch.setattr("src.services.scraper.ScraperService", Site)
     monkeypatch.setattr(datasets, "ensure_safe_url", check)
     monkeypatch.setattr(dataset_runner, "ensure_safe_url", check)
@@ -127,6 +131,83 @@ async def test_searches_take_turns_up_to_the_limit(client, web, engine, make, se
     await dataset_runner.run_next()
     done = await see(given)
     assert (done["status"], done["problem"]) == ("failed", "search_unavailable")
+
+
+@pytest.mark.parametrize("scripted, prices, times", [
+    ("$5", ["$5"] * 3, 2),
+    ("", [None] * 3, 2),  # the page has no prices
+    (403, [None] * 3, 2),  # the browser is refused: what was read stays
+])
+async def test_prices_that_a_script_fills_in_are_read_with_a_browser(
+        web, make, see, scripted, prices, times):
+    at = "https://shop.example/plans"
+
+    def page(price):
+        return table(*((name, price) for name in ("Basic", "Pro", "Team")))
+
+    web.pages = {at: page("")}
+    web.scripted = {at: page(scripted) if isinstance(scripted, str) else scripted}
+    given = (await make()).json()["id"]
+    await dataset_runner.run_next()
+    rows = (await see(given, "/rows"))["data"]
+    assert [(r["cells"].get("Price") or {}).get("value") for r in rows] == prices
+    assert web.read == [at] * times
+
+
+@pytest.mark.parametrize("loading", [
+    table(("Plan 1", "$1"), ("Plan 2", "$2"), ("Plan 3", "$3")),
+    table(("Plan 1", ""), ("Plan 2", "")) + "<ul><li>Our products</li><li>Our prices</li></ul>"])
+async def test_a_browser_page_that_still_loads_takes_no_rows_away(web, make, see, loading):
+    at = "https://shop.example/plans"
+    web.pages = {at: table(*((f"Plan {i}", "") for i in range(12)))}
+    web.scripted = {at: loading}
+    given = (await make()).json()["id"]
+    await dataset_runner.run_next()
+    assert len((await see(given, "/rows"))["data"]) == 12
+
+
+@pytest.mark.parametrize("left", [0, 2])
+async def test_a_browser_page_without_another_table_is_not_taken(web, make, see, left):
+    def items(rows: int) -> str:
+        return "<table><tr><th>Plan</th><th>Price</th><th>Unit</th></tr>" + "".join(
+            f"<tr><td>Item {i}</td><td>${i}</td><td>hour</td></tr>" for i in range(rows)
+        ) + "</table>" if rows else ""
+
+    at, names = "https://shop.example/plans", ("Basic", "Pro", "Team")
+    web.pages = {at: items(40) + table(*((n, "") for n in names))}
+    web.scripted = {at: items(left) + table(*((n, "$5") for n in names))}
+    given = (await make()).json()["id"]
+    await dataset_runner.run_next()
+    assert len((await see(given, "/rows"))["data"]) == 40
+
+
+@pytest.mark.parametrize("refused", [False, True])
+async def test_a_site_whose_browser_page_has_no_more_is_asked_once(web, make, refused):
+    pages = [f"https://shop.example/plans/{i}" for i in range(3)]
+    web.scripted = dict.fromkeys(pages, 403) if refused else {}
+    web.pages = {at: table(*((f"Plan {i} {at[-1]}", "") for i in range(3))) for at in pages}
+    await make(urls=pages)
+    await dataset_runner.run_next()
+    assert len(web.read) == 4
+
+
+async def test_reading_again_with_a_browser_teaches_nothing_about_the_site(
+        web, make, monkeypatch):
+    taught = []
+
+    async def learn(*said):
+        taught.append(said)
+
+    monkeypatch.setattr(service.site_routes, "learn", learn)
+    monkeypatch.setattr(service.site_routes, "forget", learn)
+    at = "https://shop.example/plans"
+    for page in (table(("Basic", "$5")), 403):
+        web.scripted = {at: page}
+        await service._read_page(at, 5, browser=True)
+    assert taught == []
+    web.pages = {at: table(("Basic", "$5"))}
+    await service._read_page(at, 5)
+    assert len(taught) == 1
 
 
 async def test_the_row_limit_stops_it(web, make, see):
