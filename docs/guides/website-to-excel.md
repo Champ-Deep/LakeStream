@@ -37,6 +37,9 @@ The list has the title and the price of a book. Its UPC and description stand on
 page. Add those columns and tick **Open the page behind each row**: LakeStream reads the list, then
 opens the page of each book and fills what is still empty. What the list said stays as it was.
 
+If you leave the box empty and the table comes back with gaps, the result says how many rows have a page of
+their own, and **Open these pages** brings you back to the plan with the box ticked.
+
 Each book is one more page to read, so set **Most pages** above **Most rows**. The limits start at 50
 rows and 60 pages. On a site that needs the language model for each page, a page can take
 from a few seconds to a minute.

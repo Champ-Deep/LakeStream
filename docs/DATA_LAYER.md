@@ -110,6 +110,8 @@ curl -s localhost:8090/api/v1/datasets -H "$A" -H "$J" -H "Idempotency-Key: $(uu
 - Links that do something, such as "Add to cart", and links marked `nofollow` beside the name are not opened.
 - What the model finds on the first pages of a site is used for the others, so these go faster.
 - A long text, such as a biography, is cut after 1,000 characters.
+- Without `open_rows`, `rows_to_open` says how many rows with gaps have such a page. The Collect screen offers to
+  open them.
 
 **Limits.** 200 pages and 2,000 rows for each dataset, 2 hours, 20 open datasets for each
 product, 2 running at once (`DATA_LAYER_DATASET_RUNS`), one page at a time for each site with a

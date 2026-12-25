@@ -59,7 +59,7 @@
       async init() {
         const asked = new URLSearchParams(location.search);
         this.task = (asked.get('task') ?? '').slice(0, 2000);
-        if (asked.get('again')) await this.again(asked.get('again'));
+        if (asked.get('again')) await this.again(asked.get('again'), asked.has('open_rows'));
         await this.load();
       },
       async load() {
@@ -70,13 +70,19 @@
         } catch (e) { this.listError = e.message; }
       },
       /** The plan of an earlier collection, to start once more. */
-      async again(id) {
+      async again(id, openRows) {
         try {
           const at = `/${encodeURIComponent(id)}`;
           const [before, pages] = await Promise.all([ask(at), ask(`${at}/pages`)]);
           this.task = before.task;
           this.edit(before, pages.data.filter((p) => p.found_by === 'given').map((p) => p.url));
           Object.assign(this.plan, { max_rows: before.max_rows, max_pages: before.max_pages, follow_pages: before.follow_pages, open_rows: before.open_rows });
+          if (openRows && !this.plan.open_rows) {
+            this.plan.open_rows = true;
+            // Room for the lists of last time and a page for each row.
+            this.plan.max_rows = Math.max(1, Math.min(before.max_rows, before.rows, 200 - before.pages));
+            this.plan.max_pages = Math.min(200, before.pages + this.plan.max_rows);
+          }
         } catch (e) { this.error = e.message; }
       },
       edit(plan, urls) {
@@ -241,6 +247,8 @@
         if (c.limit_reached === 'time') return 'It stopped at the time limit. There may be more to find.';
         return '';
       },
+      /** Rows with gaps whose own page may have the rest. */
+      toOpen() { return this.data?.status === 'done' && !this.data.watch ? this.data.rows_to_open : 0; },
       async stop() {
         this.stopping = true;
         try { this.data = await ask(`/${id}/stop`, {}); await this.loadRows(); } catch (e) { this.error = e.message; }

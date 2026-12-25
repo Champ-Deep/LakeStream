@@ -294,8 +294,8 @@ class _Run:
             return seen | {"problem": "needs_model"}, [], "", None
         except model.ModelError:
             return seen | {"problem": "model_failed"}, [], "", None
-        if self.dataset["open_rows"]:
-            await asyncio.to_thread(self._own_pages, rows, page)
+        # Also when nobody asked for these pages: then the answer can say that they are there.
+        await asyncio.to_thread(self._own_pages, rows, page)
         return (seen | {"problem": None if rows else "no_rows"}, rows, found_in,
                 page.next_url if rows else None)
 
@@ -372,8 +372,8 @@ class _Run:
                                if n in row else None for n in self.job.names})
                 at = self.leads_to.pop(id(row), None)
                 # Two entries that look the same but lead to different pages are two things.
-                same = key_hash(json.dumps(
-                    [c and c["value"] for c in cells.values()] + ([_untracked(at)] if at else [])))
+                apart = [_untracked(at)] if at and data["open_rows"] else []
+                same = key_hash(json.dumps([c and c["value"] for c in cells.values()] + apart))
                 if await conn.fetchval(
                         "INSERT INTO dataset_rows (dataset_id, page_id, cells, found_in, row_hash, "
                         "own_page) VALUES ($1, $2, $3, $4, $5, $6) "
@@ -387,8 +387,8 @@ class _Run:
                 # A full row is worth more than another row with gaps, so its page has a place.
                 count = await conn.fetchval(
                     "SELECT (SELECT count(*) FROM dataset_pages WHERE dataset_id = $1) + "
-                    "(SELECT count(DISTINCT own_page) FROM dataset_rows WHERE dataset_id = $1)",
-                    self.id)
+                    "(SELECT count(DISTINCT own_page) FROM dataset_rows WHERE dataset_id = $1 "
+                    "AND $2)", self.id, data["open_rows"])
                 if count < data["max_pages"]:
                     await datasets.add_pages(
                         conn, self.id, [service.normalise_url(clean(next_url))], "next_page")

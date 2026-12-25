@@ -348,3 +348,17 @@ async def test_a_list_with_few_of_the_columns_is_found_by_its_names(monkeypatch)
     rows, _ = await mapping.rows_of(job, "s", page, "")
     assert not answers and [{n: c.value for n, c in r.items()} for r in rows] == [
         {"Name": n, "Role": f"Role of {n}"} for n in ("Ada", "Grace", "Alan")]
+
+
+async def test_a_list_says_which_gaps_could_be_filled(shop, make, see):  # noqa: F811
+    shop.pages[LIST] = table((link("Basic"), "$5"), (link("Pro"), "$9"), ("Free", "$0"))
+    given = (await make(columns=COLUMNS)).json()["id"]
+    await dataset_runner.run_next()
+    assert (await see(given))["rows_to_open"] == 2 and shop.read == [LIST]
+    full = (await make(key="k2")).json()["id"]
+    await dataset_runner.run_next()
+    assert (await see(full))["rows_to_open"] == 0
+
+
+async def test_opened_rows_are_not_offered_again(shop, collect, see):  # noqa: F811
+    assert (await see(await collect()))["rows_to_open"] == 0

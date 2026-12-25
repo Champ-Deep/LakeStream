@@ -27,7 +27,9 @@ MAX_OPEN = 20  # datasets a product may have waiting or running
 
 _COUNTS = """
 SELECT d.*, w.every AS watched, p.pages, p.pages_read, p.pages_failed,
-       (SELECT count(*) FROM dataset_rows r WHERE r.dataset_id = d.id) AS rows
+       (SELECT count(*) FROM dataset_rows r WHERE r.dataset_id = d.id) AS rows,
+       (SELECT count(*) FROM dataset_rows r WHERE r.dataset_id = d.id
+        AND r.own_page IS NOT NULL AND NOT d.open_rows) AS rows_to_open
 FROM datasets d LEFT JOIN watches w ON w.dataset_id = d.id AND w.status = 'active'
 CROSS JOIN LATERAL (
     SELECT count(*) AS pages, count(*) FILTER (WHERE status = 'read') AS pages_read,
@@ -49,7 +51,7 @@ def _view(row: Any) -> dict[str, Any]:
         "max_rows": row["max_rows"], "status": row["status"], "problem": row["problem"],
         "limit_reached": row["limit_reached"], "pages": row["pages"],
         "pages_read": row["pages_read"], "pages_failed": row["pages_failed"],
-        "rows": row["rows"], "watched": row["watched"], "created_at": when(row["created_at"]),
+        "rows": row["rows"], "rows_to_open": row["rows_to_open"], "watched": row["watched"], "created_at": when(row["created_at"]),
         "started_at": when(row["started_at"]), "finished_at": when(row["finished_at"]),
         "cost_usd": 0,
     }
