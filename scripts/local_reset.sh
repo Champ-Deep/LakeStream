@@ -138,11 +138,14 @@ dupes=$(ls src/db/migrations/ | sed -E 's/^([0-9]+).*/\1/' | sort | uniq -d | tr
 if [ -n "${dupes// /}" ]; then echo "FOUND: $dupes"; else echo "none"; fi
 
 printf '  Go HTTP sidecar: '
-"${DC[@]}" -f "$COMPOSE_FILE" exec -T go-http-fetcher \
-  wget -qO- --post-data '{"url":"https://example.com","options":{"timeout_ms":15000}}' \
-  --header 'Content-Type: application/json' http://localhost:8080/fetch 2>/dev/null \
-  | head -c 60 || echo 'no response (check: docker compose logs go-http-fetcher)'
-echo
+# Asked from the api container: the helper's own image holds no shell and no wget.
+sidecar=$("${DC[@]}" -f "$COMPOSE_FILE" exec -T api python -c '
+import json, urllib.request
+body = json.dumps({"url": "https://example.com", "options": {"timeout_ms": 15000}}).encode()
+req = urllib.request.Request("http://go-http-fetcher:8080/fetch", body, {"Content-Type": "application/json"})
+print(urllib.request.urlopen(req, timeout=20).read(60).decode("utf-8", "replace"))
+' 2>/dev/null) || true
+echo "${sidecar:-no response (check: docker compose logs go-http-fetcher)}"
 
 printf '  admin login: '
 code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$API_URL/login" \
