@@ -53,7 +53,7 @@
       examples: [
         { title: 'Compare prices', task: 'Every plan of the five biggest email marketing tools: tool, plan, monthly price and contact limit' },
         { title: 'Build a list', task: 'Private hospitals in Pune: name, address, number of beds and website' },
-        { title: 'Read one site', task: 'Every book on https://books.toscrape.com: title, price and whether it is in stock' },
+        { title: 'Only an address', task: 'https://books.toscrape.com' },
       ],
 
       async init() {
@@ -85,15 +85,32 @@
           }
         } catch (e) { this.error = e.message; }
       },
+      /** ``plan.looked_at`` is what was seen on the page that the question names. */
       edit(plan, urls) {
         const heading = (name) => { const plain = name.replace(/_+/g, ' ').trim(); return plain.charAt(0).toUpperCase() + plain.slice(1); };
         this.plan = {
-          name: plan.name, one_row_per_page: plan.one_row_per_page, follow_pages: true, open_rows: false,
-          columns: plan.columns.map((c) => ({ key: ++this.keys, name: heading(c.name), description: c.description })),
+          name: plan.name, one_row_per_page: plan.one_row_per_page, follow_pages: true, open_rows: !!plan.open_rows,
+          looked: plan.looked_at,
+          columns: plan.columns.map((c) => ({ key: ++this.keys, name: heading(c.name), description: c.description, example: plan.looked_at?.examples[c.name] })),
           searches: plan.searches.map((text) => ({ key: ++this.keys, text })),
           pages: urls.join('\n'), max_rows: 200, max_pages: Math.max(20, Math.min(200, urls.length)),
         };
+        this.openRows();
         window.scrollTo(0, 0);
+      },
+      /** What the page itself said, before anything is collected. */
+      looked() {
+        const { url, problem, rows } = this.plan.looked ?? {};
+        if (!url) return '';
+        if (problem) return `We tried ${host(url)} first. ${problem === 'no_rows' ? 'We found no list on it that fits' : PAGE_PROBLEMS[problem] ?? 'It could not be read'}. The columns below are a guess.`;
+        return this.plan.one_row_per_page ? `We looked at ${host(url)}. These are the facts it gives.`
+          : `We looked at ${host(url)} and found a list of ${count(rows, 'row')}. The first row is shown below each column.`;
+      },
+      /** What the first row has in a column, under the column's name. */
+      sample(column) {
+        if (column.example) return column.example;
+        if (!this.plan.looked || this.plan.looked.problem || column.added) return '';
+        return this.plan.open_rows ? 'Not in the list. We look on the page behind each row' : 'Not seen in the first look';
       },
       byHand() {
         this.error = null;
@@ -104,13 +121,12 @@
         this.planning = true;
         this.error = null;
         try {
-          const urls = addressesIn(this.task);
           const made = await ask('/plan', { task: this.task.trim() });
-          // Whoever names the pages wants those pages, not what a search finds.
-          this.edit({ ...made, searches: urls.length ? [] : made.searches }, urls);
+          this.edit(made, made.urls);
         } catch (e) { this.error = e.message; }
         this.planning = false;
       },
+      hasAddress() { return addressesIn(this.task).length > 0; },
       pagesNote() {
         const skipped = this.plan.pages.split(/\s+/).find((part) => part && !/^https?:\/\//i.test(part));
         if (skipped) return `Start each address with https://. This one is skipped: ${skipped.slice(0, 60)}`;

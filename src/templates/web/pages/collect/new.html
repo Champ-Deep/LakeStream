@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Collect - LakeStream{% endblock %}
 {% block content %}
-<script src="/static/js/collect.js?v=7"></script>
+<script src="/static/js/collect.js?v=8"></script>
 {% if not ready %}
 <h1 class="text-2xl font-bold tracking-tight sm:text-3xl">Collecting is not set up yet</h1>
 <p class="mt-3 max-w-[70ch] text-slate-500 dark:text-gray-400">An admin has to connect this server to its data layer first. The guide for the server says how. You can still scrape a site from the dashboard.</p>
@@ -16,7 +16,7 @@
     <div class="mt-6 rounded-xl border border-slate-300 bg-white transition focus-within:border-navy focus-within:ring-4 focus-within:ring-navy/10 dark:border-gray-600 dark:bg-gray-900 dark:focus-within:border-gray-400 dark:focus-within:ring-white/10">
       <textarea id="task" rows="4" maxlength="2000" x-model="task" :disabled="planning"
         @keydown.ctrl.enter="$event.target.form.requestSubmit()" @keydown.meta.enter="$event.target.form.requestSubmit()"
-        placeholder="Name what each row is, and what you want to know about it. Paste page addresses if you have them."
+        placeholder="Name what each row is, and what you want to know about it. Or paste the address of a page, and we suggest the columns."
         class="block w-full resize-y rounded-xl border-0 bg-transparent p-4 text-base leading-relaxed outline-none !shadow-none placeholder:text-slate-400 sm:p-5"></textarea>
       <div class="flex flex-wrap items-center gap-2 border-t border-slate-200 p-3 dark:border-gray-700">
         <button type="submit" class="btn-primary" :disabled="task.trim().length < 3 || planning">
@@ -25,7 +25,7 @@
         </button>
         <button type="button" class="btn-secondary" :disabled="task.trim().length < 3 || planning" @click="byHand()">Write the plan myself</button>
         <p x-show="planning" x-cloak role="status" class="flex items-center gap-2 px-2 text-sm text-slate-500 dark:text-gray-400">
-          <span class="collect-dots" aria-hidden="true"><span></span><span></span><span></span></span> This can take half a minute
+          <span class="collect-dots" aria-hidden="true"><span></span><span></span><span></span></span> <span x-text="hasAddress() ? 'Looking at the page. This can take a minute' : 'This can take half a minute'"></span>
         </p>
       </div>
     </div>
@@ -51,7 +51,7 @@
     <form @submit.prevent="start()" aria-label="The plan">
       <button type="button" @click="plan = null; error = null" class="-ml-2 inline-flex min-h-[2.75rem] items-center gap-1.5 px-2 text-sm text-slate-500 hover:text-navy dark:text-gray-400 dark:hover:text-white"><i data-lucide="arrow-left" class="h-4 w-4"></i> Change the question</button>
       <h1 class="mt-1 text-2xl font-bold tracking-tight sm:text-3xl" tabindex="-1" x-init="$el.focus()">Check the plan</h1>
-      <p class="mt-2 text-slate-500 dark:text-gray-400">Nothing has been read yet. Change what you like, then start.</p>
+      <p class="mt-2 max-w-[90ch] text-slate-500 dark:text-gray-400"><span x-text="looked() || 'Nothing has been read yet.'"></span> Change what you like, then start.</p>
 
       <div class="mt-6 grid gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-10">
         <div class="space-y-6">
@@ -64,16 +64,17 @@
             <ul class="mt-3 space-y-2">
               <template x-for="(column, i) in plan.columns" :key="column.key">
                 <li class="flex items-start gap-1">
-                  <div class="grid min-w-0 flex-1 gap-2 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+                  <div class="grid min-w-0 flex-1 gap-x-2 gap-y-1 sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
                     <input :aria-label="`Column ${i + 1} name`" placeholder="Name" maxlength="60" x-model="column.name" class="field font-medium">
                     <input :aria-label="`Column ${i + 1} description`" placeholder="What belongs in it (optional)" maxlength="300" x-model="column.description" class="field">
+                    <p x-show="sample(column)" x-text="sample(column)" :title="column.example" class="truncate px-3 pb-2 text-sm sm:col-span-2" :class="column.example ? 'text-slate-700 dark:text-gray-300' : 'text-slate-500 dark:text-gray-400'"></p>
                   </div>
                   <button type="button" class="icon-button shrink-0 disabled:opacity-30" :disabled="plan.columns.length === 1"
                     :aria-label="`Remove column ${column.name || i + 1}`" @click="plan.columns.splice(i, 1)"><i data-lucide="x" class="h-4 w-4"></i></button>
                 </li>
               </template>
             </ul>
-            <button type="button" class="btn-secondary mt-3" x-show="plan.columns.length < 20" @click="plan.columns.push({ key: ++keys, name: '', description: '' })"><i data-lucide="plus" class="h-4 w-4"></i> Add a column</button>
+            <button type="button" class="btn-secondary mt-3" x-show="plan.columns.length < 20" @click="plan.columns.push({ key: ++keys, name: '', description: '', added: true })"><i data-lucide="plus" class="h-4 w-4"></i> Add a column</button>
           </fieldset>
         </div>
 

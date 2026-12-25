@@ -52,7 +52,8 @@ and when that page was read.
 
 ```bash
 A="Authorization: Bearer $KEY"; J="content-type: application/json"
-# 1. Optional: columns and searches from one sentence, to check and change.
+# 1. Optional: columns and searches from one sentence, to check and change. With the address
+#    of a page in it, that page is read first and the columns are the ones that it has.
 curl -s localhost:8090/api/v1/dataset-plans -H "$A" -H "$J" \
   -d '{"task":"plans and prices of CRM software for small companies"}'
 # 2. Start it. Give urls, searches or both. The key needs datasets:read and datasets:write.

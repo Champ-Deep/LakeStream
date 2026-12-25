@@ -230,8 +230,8 @@ def test_the_small_print_of_an_entry_is_no_list_of_its_own():
                 f'</span></p></div>')
     page = read("<main>" + "".join(package(i) for i in range(6)) + "</main>", LIST)
     small = [g for g in page.groups if len(g.rows) > 6]
-    assert small and all(mapping._is_pieces(g, page) for g in small)
-    assert not any(mapping._is_pieces(g, page) for g in page.groups if len(g.rows) == 6)
+    assert small and all(mapping.is_pieces(g, page) for g in small)
+    assert not any(mapping.is_pieces(g, page) for g in page.groups if len(g.rows) == 6)
 
 
 async def test_an_address_is_the_last_answer_for_a_licence(monkeypatch):
@@ -314,7 +314,7 @@ def test_links_that_do_something_are_not_opened(words, to, rel):
     page = read("<main>" + "".join(
         f"<div><h3>{n}</h3><p>From $5</p><a rel='{rel}' href='{to.format(n)}'>{words}</a></div>"
         for n in ("Basic", "Pro", "Team")) + "</main>", LIST)
-    assert mapping._buttons(page.groups[0])
+    assert mapping.buttons(page.groups[0])
     assert mapping.OwnPages(page).of({"Plan": Cell("Pro", "")}, "Plan") is None
 
 

@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.exceptions import HTTPException
 
 from src.config.settings import get_settings
-from src.datalayer import datasets, health, lookups, service, watches, webhooks
+from src.datalayer import datasets, health, lookups, plans, service, watches, webhooks
 from src.datalayer.db import NotConfiguredError, get_pool, write_audit
 from src.datalayer.errors import ApiError
 from src.datalayer.keys import Key, find_key
@@ -305,7 +305,7 @@ Cursor = Annotated[str, Query(max_length=300)]
 async def plan_dataset(
     body: DatasetPlan, _: Annotated[Key, Depends(Scope("datasets:write"))],
 ) -> dict[str, Any]:
-    return await datasets.plan(body.task)
+    return await plans.plan(body.task)
 
 
 @v1.post("/datasets", operation_id="createDataset", status_code=202)

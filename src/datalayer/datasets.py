@@ -7,13 +7,12 @@ import base64
 import binascii
 import json
 import re
-from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
 import structlog
 
-from src.datalayer import model, service
+from src.datalayer import service
 from src.datalayer.cache import clean, key_hash
 from src.datalayer.db import get_pool, write_audit
 from src.datalayer.errors import ApiError
@@ -83,54 +82,7 @@ def row_number(value: str) -> int:
     return number
 
 
-# --- plan and create ----------------------------------------------------------------
-
-
-async def plan(task: str) -> dict[str, Any]:
-    """Columns and searches for a task, for a person to check. Nothing is stored or read."""
-    if not model.configured():
-        log.warning("data_layer_has_no_model", hint="Set DATA_LAYER_MODEL_URL.")
-        raise ApiError("unavailable", "Collecting is not available right now")
-    text = {"type": "string", "maxLength": 200}
-    try:
-        got = await model.ask(
-            "You plan how to build a table from public web pages. The first column names what "
-            "each row is about. Use short, plain column names with 1 to 3 words, and only columns "
-            "that the task asks for or clearly needs. Write 1 to 5 web searches that find pages "
-            "that hold the answers. Put a year in a search only when the task has one. When a row "
-            "belongs to something, such as a plan to its company, that is a column too. "
-            "one_row_per_page is true only when each page is about one single thing, such as one "
-            "company's own site. It is false when a page can list many, and always when the task "
-            "asks for every or all things on a page or site.",
-            f"Today is {datetime.now(UTC):%d %B %Y}.\nTask: {task}",
-            {"type": "object", "additionalProperties": False,
-             "required": ["name", "columns", "searches", "one_row_per_page"],
-             "properties": {
-                 "name": {"type": "string", "maxLength": 80},
-                 "columns": {"type": "array", "minItems": 1, "maxItems": 12, "items": {
-                     "type": "object", "additionalProperties": False,
-                     "required": ["name", "description"],
-                     "properties": {"name": {"type": "string", "maxLength": 60},
-                                    "description": text}}},
-                 "searches": {"type": "array", "minItems": 1, "maxItems": 5, "items": text},
-                 "one_row_per_page": {"type": "boolean"}}}, 1_500)
-        columns: dict[str, dict[str, str]] = {}
-        for column in got["columns"][:20]:
-            name = " ".join(str(column["name"]).split())[:60]
-            if name:
-                columns.setdefault(name.lower(), {
-                    "name": name, "description": str(column["description"])[:300].strip()})
-        searches = list(dict.fromkeys(
-            q for s in got["searches"] if len(q := " ".join(str(s).split())[:400]) > 1))[:10]
-        if not columns or not searches:
-            raise ValueError
-    except (model.ModelError, KeyError, TypeError, ValueError) as e:
-        raise ApiError("unavailable", "The language model gave no usable plan. Try again, or give "
-                       "the columns and the pages yourself.", retry_after=30) from e
-    return clean({
-        "name": " ".join(str(got["name"]).split())[:120] or task[:120], "task": task,
-        "columns": list(columns.values()), "searches": searches,
-        "one_row_per_page": got["one_row_per_page"] is True})
+# --- create ----------------------------------------------------------------
 
 
 async def _addresses(urls: list[str]) -> list[str]:

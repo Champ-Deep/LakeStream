@@ -45,7 +45,9 @@ its page, and `/pages` says what happened on every page. To do the same in a bro
 
 ## What it does
 
-- **Plans before it reads.** One sentence becomes columns and web searches that you can change.
+- **Plans before it collects.** One sentence becomes columns and web searches that you can change.
+  Or paste only the address of a page: LakeStream looks at it and suggests its columns, each with a
+  value from the page.
 - **Shows its source.** A value whose words are not on the page is dropped, so a model cannot make
   one up. It can still pick the wrong column, which is why the words are there to check.
 - **Follows lists** to page 2, 3 and so on, up to the limits you set.

@@ -68,7 +68,7 @@ async def list_collections(request: Request) -> dict[str, Any]:
 
 @router.post("/plan")
 async def plan(request: Request, body: PlanInput) -> dict[str, Any]:
-    """Columns and searches for a task, to check. Nothing is read yet."""
+    """Columns and searches for a task, to check. A page that it names is looked at."""
     _who(request)
     try:
         return await collect.plan(body.task.strip())

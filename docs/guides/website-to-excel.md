@@ -17,14 +17,15 @@ Open **Collect** and write what each row is, and what you want to know about it:
 
 > Every book on https://books.toscrape.com: title, price and whether it is in stock
 
-Then select **Make a plan**.
+Then select **Make a plan**. If you do not know which columns a page has, paste only its address:
+LakeStream looks at the page and suggests them.
 
 ![The Collect screen with a box for the question](../images/collect-ask.jpg)
 
 ## 2. Check the plan
 
-LakeStream shows the columns, the pages it starts from and its limits. Nothing has been read yet. The
-first column names what a row is about. For this site, set **Most pages** to 5: each page
+LakeStream shows the columns, the pages it starts from and its limits. Below each column
+stands what the page has in its first row, so you can see that it is the right one. The first column names what a row is about. For this site, set **Most pages** to 5: each page
 has 20 books. **Go on to the next page of a list** is on already.
 
 ![The plan with three columns, the page to read and the limits](../images/collect-plan.jpg)

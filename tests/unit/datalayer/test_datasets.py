@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from structlog.testing import capture_logs
 
-from src.datalayer import dataset_runner, datasets, extract, keys, model, service
+from src.datalayer import dataset_runner, datasets, extract, keys, model, plans, service
 from src.models.scraping import ScrapingTier
 from src.utils.egress import UnsafeURLError
 
@@ -56,6 +56,7 @@ def web(monkeypatch):
     monkeypatch.setattr("src.services.scraper.ScraperService", Site)
     monkeypatch.setattr(datasets, "ensure_safe_url", check)
     monkeypatch.setattr(dataset_runner, "ensure_safe_url", check)
+    monkeypatch.setattr(plans, "ensure_safe_url", check)
     monkeypatch.setattr(service, "_slots", None)
     monkeypatch.setattr(dataset_runner, "SITE_PAUSE", 0)
     return Site
