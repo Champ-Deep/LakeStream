@@ -32,7 +32,7 @@ def get_db_url() -> str:
 # Safe to keep around indefinitely — it's a no-op when the DB has no old rows.
 _RENAMED_MIGRATIONS = {
     # Originally a duplicate "016" alongside 016_add_user_id_and_admin.sql, so it
-    # was renamed to 024 (see plan.md S1.5). That then collided with
+    # was renamed to 024 (see docs/archive/plan.md S1.5). That then collided with
     # 024_create_page_content.sql, which arrived on a different branch — the
     # branch merge reintroduced exactly the duplicate-numbering the 016 rename
     # existed to remove. Moved again into the free 026 slot. Both prior names map

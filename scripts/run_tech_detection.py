@@ -7,9 +7,9 @@ Wappalyzer's ~3999-fingerprint database. Also looks up email hosting (MX)
 and SSL certificate issuer/expiry for each domain.
 
 Usage:
-    python run_tech_detection.py path/to/companies.csv
-    python run_tech_detection.py path/to/companies.xlsx
-    python run_tech_detection.py            # you'll be prompted for a path
+    python -m scripts.run_tech_detection path/to/companies.csv
+    python -m scripts.run_tech_detection path/to/companies.xlsx
+    python -m scripts.run_tech_detection            # you'll be prompted for a path
 
 Input file requirements:
     Any CSV or .xlsx with a header row containing at least a website/domain
