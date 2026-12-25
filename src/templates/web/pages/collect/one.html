@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ name }} - LakeStream{% endblock %}
 {% block content %}
-<script src="/static/js/collect.js?v=6"></script>
+<script src="/static/js/collect.js?v=7"></script>
 <div x-data="collectOne({{ id | tojson | forceescape }})" @keydown.escape.window="close()">
   <a href="/collect" class="-ml-2 inline-flex min-h-[2.75rem] items-center gap-1.5 px-2 text-sm text-slate-500 hover:text-navy dark:text-gray-400 dark:hover:text-white"><i data-lucide="arrow-left" class="h-4 w-4"></i> Collections</a>
 

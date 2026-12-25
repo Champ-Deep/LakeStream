@@ -248,7 +248,11 @@
         return '';
       },
       /** Rows with gaps whose own page may have the rest. */
-      toOpen() { return this.data?.status === 'done' && !this.data.watch ? this.data.rows_to_open : 0; },
+      toOpen() {
+        const { status, watch, rows_to_open = 0, pages = 0 } = this.data ?? {};
+        // A collection reads at most 200 pages, the lists included.
+        return status === 'done' && !watch && 200 - pages >= Math.min(rows_to_open, 10) ? rows_to_open : 0;
+      },
       async stop() {
         this.stopping = true;
         try { this.data = await ask(`/${id}/stop`, {}); await this.loadRows(); } catch (e) { this.error = e.message; }

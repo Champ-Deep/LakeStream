@@ -300,9 +300,10 @@ class _Run:
                 page.next_url if rows else None)
 
     def _own_pages(self, rows: list[mapping.Row], page: extract.Page) -> None:
-        for row in rows:
-            if len(row) < len(self.job.names) and (
-                    at := mapping.own_page(row, self.job.names[0], page)):
+        short = [row for row in rows if len(row) < len(self.job.names)]
+        own = mapping.OwnPages(page) if short else None
+        for row in short:
+            if own and (at := own.of(row, self.job.names[0])):
                 with contextlib.suppress(ValueError):
                     self.leads_to[id(row)] = service.normalise_url(clean(at))
 

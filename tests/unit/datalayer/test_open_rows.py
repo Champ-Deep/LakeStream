@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 
 from src.datalayer import dataset_runner, mapping, watches
@@ -189,7 +191,7 @@ async def test_what_the_model_said_about_one_page_holds_for_the_next(monkeypatch
 def test_where_a_name_leads():
     page = read(table((link("Basic"), "$5"), (link("Basic", "/plans/old"), "$5"), ("Pro", "$9")),
                 LIST)
-    at = [mapping.own_page({"Plan": Cell(n, n), "Price": Cell(p, p)}, "Plan", page)
+    at = [mapping.OwnPages(page).of({"Plan": Cell(n, n), "Price": Cell(p, p)}, "Plan")
           for n, p in (("Basic", "$5"), ("Pro", "$9"))]
     assert at == [None, None]
 
@@ -273,8 +275,20 @@ def test_a_name_in_a_section_leads_to_its_own_page():
         {f"{key} #{i}": Cell(n, n) for i, n in enumerate(names)}
         | {more: Cell("View bio", ""), f"{more} @href": Cell(f"{SHOP}/people/{n.lower()}", "")}
         for n in names[:3]]))
-    assert [mapping.own_page({"Name": Cell(n, n)}, "Name", page) for n in names] == [
+    assert [mapping.OwnPages(page).of({"Name": Cell(n, n)}, "Name") for n in names] == [
         f"{SHOP}/people/{n.lower()}" for n in names]
+
+
+@pytest.mark.parametrize("words", ["View bio", ""])
+def test_a_long_list_is_gone_through_once(words):
+    """Each row used to go through the whole page again, which took half a minute."""
+    names = [f"P{i}" for i in range(1000)]
+    page = read(cards(*names, words=words), LIST)
+    started = time.process_time()
+    own = mapping.OwnPages(page)
+    at = [own.of({"Name": Cell(n, n)}, "Name") for n in names]
+    assert at == [f"{SHOP}/people/{n.lower()}" if words else None for n in names]
+    assert time.process_time() - started < 2
 
 
 @pytest.mark.parametrize("name, title, ours", [
@@ -301,7 +315,7 @@ def test_links_that_do_something_are_not_opened(words, to, rel):
         f"<div><h3>{n}</h3><p>From $5</p><a rel='{rel}' href='{to.format(n)}'>{words}</a></div>"
         for n in ("Basic", "Pro", "Team")) + "</main>", LIST)
     assert mapping._buttons(page.groups[0])
-    assert mapping.own_page({"Plan": Cell("Pro", "")}, "Plan", page) is None
+    assert mapping.OwnPages(page).of({"Plan": Cell("Pro", "")}, "Plan") is None
 
 
 async def test_a_link_that_only_counts_clicks_is_the_same_page(shop, collect, see):  # noqa: F811
